@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>재고관리</title>
+<style>
+:root{--bg:#0f1115;--card:#191c23;--card2:#20242d;--line:#2b2f39;--tx:#e8eaed;--mut:#9aa0ab;--accent:#3b82f6;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font-family:-apple-system,"Malgun Gothic",sans-serif;font-size:15px;line-height:1.45}
+header{position:sticky;top:0;z-index:20;background:#12151b;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;padding:10px 12px}
+header b{font-size:16px}.pill{margin-left:auto;font-size:12px;color:var(--mut)}
+nav{display:flex;gap:6px;padding:8px 10px;background:#12151b;border-bottom:1px solid var(--line);position:sticky;top:46px;z-index:19;overflow-x:auto}
+nav button{flex:0 0 auto;background:var(--card);color:var(--tx);border:1px solid var(--line);padding:9px 14px;border-radius:999px;font-size:14px;cursor:pointer;position:relative}
+nav button.on{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.badge{background:var(--bad);color:#fff;border-radius:999px;font-size:11px;padding:0 6px;margin-left:5px}
+main{padding:14px;max-width:1200px;margin:0 auto}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+h2{font-size:15px;margin:0 0 10px}label{display:block;font-size:12px;color:var(--mut);margin:10px 0 4px}
+input,select{width:100%;background:var(--card2);border:1px solid var(--line);color:var(--tx);border-radius:10px;padding:10px;font-size:15px;font-family:inherit;min-width:0}
+input[type=number]{text-align:right}input[type=date]{color-scheme:dark}
+button.btn{background:var(--accent);color:#fff;border:0;border-radius:10px;padding:12px 16px;font-size:15px;font-weight:600;cursor:pointer;width:100%}
+button.gray{background:var(--card2);border:1px solid var(--line);color:var(--tx)}button.ok{background:var(--ok)}button.bad{background:var(--bad)}
+.row{display:flex;gap:8px}.row>*{flex:1}.mut{color:var(--mut)}.mini{font-size:12px;color:var(--mut)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}@media(max-width:860px){.two{grid-template-columns:1fr}}
+.ml{display:grid;grid-template-columns:330px 1fr;gap:12px;align-items:start}
+.vrow{display:flex;align-items:center;gap:10px;padding:11px 12px;border-bottom:1px solid var(--line);cursor:pointer}.vrow:hover{background:var(--card2)}
+.iconbtn{width:auto;flex:0 0 auto;padding:8px 12px;font-size:15px;background:var(--card2);border:1px solid var(--line);color:var(--tx);border-radius:10px;cursor:pointer}
+.bcard{border:1px solid var(--line);border-radius:12px;padding:10px;margin-bottom:10px;background:var(--card2)}
+.bhead{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+table{width:100%;border-collapse:collapse;font-size:13px;margin-top:6px}th,td{border-bottom:1px solid var(--line);padding:5px 4px;text-align:right}th{white-space:nowrap;color:var(--mut)}th:first-child,td:first-child{text-align:left}td input{padding:5px}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#000;color:#fff;padding:12px 18px;border-radius:10px;z-index:99;opacity:0;transition:.2s;max-width:90%}.toast.show{opacity:.95}
+.ov{position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:90;display:flex;align-items:flex-start;justify-content:center;padding:40px 12px}
+.ov.img{align-items:center}.ov.img img{max-width:100%;max-height:100%;border-radius:8px}
+.spin{display:inline-block;width:15px;height:15px;border:2px solid #fff;border-top-color:transparent;border-radius:50%;animation:sp 1s linear infinite;vertical-align:-3px}@keyframes sp{to{transform:rotate(360deg)}}
+.tag{font-size:11px;background:var(--card2);color:var(--mut);border:1px solid var(--line);border-radius:999px;padding:2px 8px}
+.warnbox{background:#2a1f12;border:1px solid var(--warn);color:#f5d9a8;padding:10px;border-radius:10px;font-size:13px}
+.capbox{border:2px dashed var(--line);border-radius:14px;padding:24px;text-align:center}
+.photo{width:100%;border-radius:10px;border:1px solid var(--line);background:#000;max-height:70vh;object-fit:contain}
+.section-tt{font-size:13px;color:var(--mut);margin:14px 0 6px;font-weight:600}
+</style></head><body>
+<header><b>재고관리</b><span class="pill" id="who"></span></header>
+<nav id="nav"></nav><main id="main"></main><div class="toast" id="toast"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<script>
+const isTouch=('ontouchstart' in window)||navigator.maxTouchPoints>0;
+const LS={get:(k,d)=>{try{return JSON.parse(localStorage.getItem('inv_'+k))??d}catch(e){return d}},set:(k,v)=>localStorage.setItem('inv_'+k,JSON.stringify(v))};
+const DEF_URL='https://pmomcwgtvcwqgdcgtvsh.supabase.co';
+const DEF_KEY='sb_publishable_TD_vx8maYZHleTrq6o1arA_kkiWmxK_';
+let sb=null,session=null,vendors=[],valias={},buyBadge=0;
+const $=(s,r=document)=>r.querySelector(s);const el=(t,p={})=>Object.assign(document.createElement(t),p);
+const won=n=>Math.round(Number(n)||0).toLocaleString('ko-KR');
+const esc=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
+function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(t._);t._=setTimeout(()=>t.classList.remove('show'),2800)}
+const today=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};
+const uuid=()=>(crypto.randomUUID?crypto.randomUUID():(''+Math.random()+Date.now()));
+function twoPane(){return window.innerWidth>=900}
+function connectSB(){const u=LS.get('sb_url','')||DEF_URL,k=LS.get('sb_key','')||DEF_KEY;if(!u||!k){sb=null;return}sb=supabase.createClient(u,k,{auth:{persistSession:true,autoRefreshToken:true}})}
+async function refreshSession(){if(!sb)return;const {data}=await sb.auth.getSession();session=data.session;$('#who').textContent=session?session.user.email:'미로그인'}
+
+/* ===== 사진/스토리지 ===== */
+const urlCache={};
+async function signUrl(p){if(!p)return '';if(urlCache[p])return urlCache[p];try{const {data}=await sb.storage.from('photos').createSignedUrl(p,3600);const u=data?.signedUrl||'';if(u)urlCache[p]=u;return u}catch(e){return ''}}
+async function signImgs(root){if(!root)return;for(const img of root.querySelectorAll('img[data-ph]')){const u=await signUrl(img.dataset.ph);if(u)img.src=u}}
+function b64ToBlob(b64,type){const bin=atob(b64);const a=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)a[i]=bin.charCodeAt(i);return new Blob([a],{type})}
+function blobToB64(blob){return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(String(r.result).split(',')[1]);r.onerror=rej;r.readAsDataURL(blob)})}
+async function showPhoto(p){if(!p){toast('사진 없음');return}const u=await signUrl(p);const o=el('div',{className:'ov img'});o.innerHTML=`<img src="${u}">`;o.onclick=()=>o.remove();document.body.appendChild(o)}
+function shrink(file){return new Promise((res,rej)=>{const img=new Image();const u=URL.createObjectURL(file);
+  img.onload=()=>{URL.revokeObjectURL(u);const max=2400,sc=Math.min(1,max/Math.max(img.width,img.height));
+    const c=el('canvas');c.width=Math.round(img.width*sc);c.height=Math.round(img.height*sc);c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+    res(c.toDataURL('image/jpeg',0.9).split(',')[1])};img.onerror=rej;img.src=u})}
+
+/* ===== Gemini OCR ===== */
+async function geminiOCR(b64){
+  const key=LS.get('gm_key','');if(!key)throw new Error('Gemini 키 없음');
+  const prompt=`이 이미지는 약국 거래명세서(장기)입니다. 아래 JSON만 출력하세요. 설명 금지.
+{"vendor":"거래처명","date":"YYYY-MM-DD","items":[{"name":"품목명","qty":수량숫자,"price":단가숫자}],"supply":매출액숫자,"total_due":최종실결제금액숫자}
+- items 단가/수량은 품목 줄에 적힌 그대로(명목단가). 단가가 비어있으면 price를 0으로.
+- supply=에누리 후·부가세 전 금액, total_due=부가세 포함 최종 결제액. 없으면 0.
+- 합계·소계·결제 줄은 items에서 제외.
+- 손으로 친 동그라미·체크·밑줄 등 표시는 무시하고, 인쇄된 숫자를 읽으세요.
+- 품목이 한 줄이라도 있으면 반드시 items에 넣으세요. 거래처명은 상단 회사명에서 읽으세요.`;
+  const body={contents:[{parts:[{text:prompt},{inline_data:{mime_type:'image/jpeg',data:b64}}]}],
+    generationConfig:{temperature:0,maxOutputTokens:4096,thinkingConfig:{thinkingBudget:0}}};
+  const model=LS.get('gm_model','gemini-3.8-flash');
+  const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`,
+    {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  if(!r.ok)throw new Error('Gemini '+r.status+' '+(await r.text()).slice(0,180));
+  const j=await r.json();const txt=j?.candidates?.[0]?.content?.parts?.[0]?.text||'';
+  const mm=txt.match(/\{[\s\S]*\}/);if(!mm)throw new Error('파싱 실패');
+  const o=JSON.parse(mm[0]);o.items=(o.items||[]).map(x=>({name:String(x.name||'').trim(),qty:Number(x.qty)||0,price:Number(x.price)||0}));
+  o.total_due=Number(o.total_due)||0;o.supply=Number(o.supply)||0;return o}
+
+/* ===== 거래처 ===== */
+function cleanName(s){return String(s||'').replace(/주식회사|\(주\)|㈜|\(유\)|유한회사|주\)|\s|·|,|\.|\-|\(|\)/g,'').trim()}
+async function loadVendors(){if(!sb||!session)return;
+  const {data:vs}=await sb.from('vendors').select('id,name').order('name');
+  vendors=(vs||[]).map(v=>v.name);const idmap={};(vs||[]).forEach(v=>idmap[v.id]=v.name);
+  const {data:a}=await sb.from('vendor_alias').select('alias,vendor_id');
+  valias={};(a||[]).forEach(x=>{if(idmap[x.vendor_id])valias[x.alias]=idmap[x.vendor_id]})}
+function resolveVendorInv(name){const t=cleanName(name);if(!t)return '';
+  if(valias[t])return valias[t];
+  for(const k in valias){if(k&&(t.includes(k)||k.includes(t)))return valias[k]}
+  for(const v of vendors){if(cleanName(v)===t)return v}
+  const pref=t.slice(0,2);const pc=vendors.filter(v=>cleanName(v).startsWith(pref));
+  if(pc.length===1)return pc[0];return ''}
+async function ensureVendorId(name){name=name.trim();
+  const {data}=await sb.from('vendors').upsert({name},{onConflict:'name'}).select('id').single();return data?data.id:null}
+
+/* ===== 품목(바코드) 매칭 ===== */
+async function loadCands(ids){const {data:bcs}=await sb.from('barcodes').select('id,unit_name,pack_qty,cost_price,product_id').in('id',ids);
+  const pids=[...new Set((bcs||[]).map(b=>b.product_id))];const {data:ps}=await sb.from('products').select('id,name').in('id',pids);
+  const pm={};(ps||[]).forEach(p=>pm[p.id]=p.name);return (bcs||[]).map(b=>({...b,pname:pm[b.product_id]||''}))}
+async function barcodeLabel(id){const {data:b}=await sb.from('barcodes').select('unit_name,pack_qty,cost_price,product_id').eq('id',id).single();
+  if(!b)return {label:'(삭제됨)',cost:null};const {data:p}=await sb.from('products').select('name').eq('id',b.product_id).single();
+  const unit=b.unit_name||(b.pack_qty>1?b.pack_qty+'개입':'낱개');
+  return {label:`${p?p.name:''} · ${unit} · 현재 ${won(b.cost_price)}`,cost:Number(b.cost_price)||0}}
+// OCR 품목명+단가 -> 바코드 추천 (학습 alias 우선 → 이름검색 → 키즈 등 구분어 제거 → 가격 최근접)
+async function suggestBarcode(name,price){const clean=cleanName(name);if(!clean)return {barcode_id:null};
+  const {data:al}=await sb.from('item_alias').select('barcode_id').eq('alias',clean);
+  let cands=[];
+  if(al&&al.length)cands=await loadCands([...new Set(al.map(a=>a.barcode_id))]);
+  if(!cands.length){
+    const toks=name.trim().split(/\s+/).filter(Boolean);
+    let {data:prods}=await sb.from('products').select('id,name').ilike('name','%'+(toks.length?toks.join('%'):clean)+'%').limit(25);
+    if((!prods||!prods.length)&&clean.length>=2){const {data:p2}=await sb.from('products').select('id,name').ilike('name','%'+clean.slice(0,Math.min(4,clean.length))+'%').limit(25);prods=p2||[]}
+    const pids=(prods||[]).map(p=>p.id);
+    if(pids.length){const {data:bcs}=await sb.from('barcodes').select('id,unit_name,pack_qty,cost_price,product_id').in('product_id',pids);
+      const pm={};(prods||[]).forEach(p=>pm[p.id]=p.name);cands=(bcs||[]).map(b=>({...b,pname:pm[b.product_id]||''}))}
+  }
+  if(!cands.length)return {barcode_id:null};
+  const kids=clean.includes('키즈');
+  let filt=cands.filter(c=>cleanName(c.pname).includes('키즈')===kids);if(!filt.length)filt=cands;
+  filt.sort((a,b)=>Math.abs((Number(a.cost_price)||0)-(Number(price)||0))-Math.abs((Number(b.cost_price)||0)-(Number(price)||0)));
+  return {barcode_id:filt[0].id}}
+
+/* ===== 사입 저장(재고 반영 + 변동알림 + 학습) ===== */
+async function commitBuyInv(vendorName,date,lines,photo_path){
+  const good=lines.filter(l=>l.barcode_id&&(Number(l.qty)||0)!==0);
+  if(!good.length)throw new Error('바코드가 지정된 품목이 없습니다.');
+  const batch=uuid();const als=[];
+  for(const l of good){
+    const {data:bc}=await sb.from('barcodes').select('id,cost_price').eq('id',l.barcode_id).single();
+    const nc=Number(l.price)||0;
+    if(nc>0&&Math.round(Number(bc.cost_price)||0)!==Math.round(nc)){
+      als.push({kind:'price_change',vendor:vendorName,message:`${l.name} 사입가 ${won(bc.cost_price)} → ${won(nc)}`,batch_id:batch});
+      await sb.from('barcodes').update({cost_price:nc}).eq('id',l.barcode_id)}
+    const exp=l.expiry||null;const add=Math.abs(Number(l.qty)||0);
+    let qy=sb.from('lots').select('id,qty').eq('barcode_id',l.barcode_id);qy=exp?qy.eq('expiry',exp):qy.is('expiry',null);
+    const {data:ex}=await qy.limit(1);
+    if(ex&&ex.length)await sb.from('lots').update({qty:(Number(ex[0].qty)||0)+add}).eq('id',ex[0].id);
+    else await sb.from('lots').insert({barcode_id:l.barcode_id,expiry:exp,qty:add});
+    const al=cleanName(l.name);if(al)await sb.from('item_alias').upsert({alias:al,barcode_id:l.barcode_id},{onConflict:'alias'});
+    await sb.from('buys').insert({vendor:vendorName,date:date||null,barcode_id:l.barcode_id,item_name:l.name,qty:add,cost_price:nc,batch_id:batch,photo_path:photo_path||null});
+  }
+  if(als.length)await sb.from('alerts').insert(als);
+  return {n:good.length,alerts:als.length}}
+
+/* ===== OCR 펌프(컴퓨터에서 백그라운드 처리) ===== */
+let ocrBusy=false;
+async function ocrPump(){if(ocrBusy||isTouch||!sb||!session||!LS.get('gm_key',''))return;ocrBusy=true;
+  try{while(true){
+    const {data:news}=await sb.from('buy_drafts').select('id,photo_path').eq('status','new').order('created_at').limit(1);
+    if(!news||!news.length)break;const d=news[0];
+    const {data:claim}=await sb.from('buy_drafts').update({status:'processing'}).eq('id',d.id).eq('status','new').select('id');
+    if(!claim||!claim.length)continue;
+    try{const {data:blob,error:de}=await sb.storage.from('photos').download(d.photo_path);if(de)throw de;
+      const b64=await blobToB64(blob);const o=await geminiOCR(b64);
+      await sb.from('buy_drafts').update({status:'pending',vendor:o.vendor||'',trade_date:o.date||null,items:o.items,memo:JSON.stringify({t:o.total_due||0,s:o.supply||0})}).eq('id',d.id);
+    }catch(e){await sb.from('buy_drafts').update({status:'pending',memo:JSON.stringify({err:String(e.message||e)})}).eq('id',d.id)}
+    refreshCount();
+  }}finally{ocrBusy=false}}
+async function refreshCount(){if(!sb||!session)return;
+  const {count:c1}=await sb.from('buy_drafts').select('id',{count:'exact',head:true}).in('status',['new','processing','pending']);
+  const {count:c2}=await sb.from('alerts').select('id',{count:'exact',head:true}).eq('resolved',false);
+  buyBadge=(c1||0)+(c2||0);const b=document.querySelector('#nav button[data-t="사입"]');
+  if(b){const old=b.querySelector('.badge');if(old)old.remove();if(buyBadge)b.appendChild(el('span',{className:'badge',textContent:buyBadge}))}}
+
+/* ===== 품목 검색/로드 ===== */
+async function searchProducts(q){q=(q||'').trim();
+  if(!q){const {data}=await sb.from('products').select('id,name,maker').order('name').limit(80);return data||[]}
+  let ids=[];
+  if(/^\d{4,}$/.test(q)){const {data}=await sb.from('barcodes').select('product_id').ilike('barcode','%'+q+'%').limit(50);ids=[...new Set((data||[]).map(b=>b.product_id))]}
+  const {data:byname}=await sb.from('products').select('id,name,maker').ilike('name','%'+q+'%').order('name').limit(80);
+  let list=byname||[];
+  if(ids.length){const {data:byid}=await sb.from('products').select('id,name,maker').in('id',ids);
+    const seen=new Set(list.map(p=>p.id));(byid||[]).forEach(p=>{if(!seen.has(p.id))list.push(p)})}
+  return list}
+async function loadProduct(pid){
+  const {data:p}=await sb.from('products').select('*').eq('id',pid).single();
+  const {data:bcs}=await sb.from('barcodes').select('*').eq('product_id',pid).order('pack_qty');
+  const bids=(bcs||[]).map(b=>b.id);
+  let lots=[];if(bids.length){const {data}=await sb.from('lots').select('*').in('barcode_id',bids).order('expiry',{nullsFirst:false});lots=data||[]}
+  return {p,bcs:bcs||[],lots}}
+
+/* ===== 화면 ===== */
+const TABS=isTouch?['촬영','품목','설정']:['사입','품목','설정'];
+let tab=LS.get('tab',isTouch?'촬영':'사입');if(!TABS.includes(tab))tab=TABS[0];
+let curPid=null,curQ='',curDraft=null,buyPoll=null,buySig='';
+function buildNav(){const n=$('#nav');n.innerHTML='';TABS.forEach(t=>{const b=el('button',{textContent:t,className:t===tab?'on':''});b.dataset.t=t;b.onclick=()=>{tab=t;LS.set('tab',t);curPid=null;curDraft=null;render()};n.appendChild(b)})}
+function needSetup(){return !(LS.get('sb_url','')||DEF_URL)||!(LS.get('sb_key','')||DEF_KEY)}
+function infoCard(h){const c=el('div',{className:'card'});c.innerHTML=h;return c}
+function render(){if(buyPoll){clearInterval(buyPoll);buyPoll=null}buildNav();const m=$('#main');m.innerHTML='';
+  if(needSetup()&&tab!=='설정'){m.appendChild(infoCard('먼저 <b>설정</b>에서 서버·로그인을 완료하세요.'));return}
+  if(tab==='촬영')viewCapture(m);else if(tab==='사입')viewBuy(m);else if(tab==='품목')viewItems(m);else viewSettings(m);
+  refreshCount()}
+
+/* ---- 촬영 (폰) ---- */
+function viewCapture(m){if(!session){m.appendChild(infoCard('로그인이 필요합니다. <b>설정</b> 탭에서 로그인하세요.'));return}let sent=0;
+  const c=el('div',{className:'card'});
+  c.innerHTML=`<h2>장기 촬영</h2><div class="capbox"><p class="mut">찍으면 바로 전송됩니다. AI 인식·검토는 컴퓨터의 <b>사입</b> 탭에서 처리됩니다.</p>
+    <input type="file" accept="image/*" capture="environment" id="cap" style="display:none">
+    <button class="btn" id="capbtn">📷 사진 찍어 보내기</button></div>
+    <p class="mini" id="sc" style="margin-top:10px">전송: 0장</p><div id="thumbs" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px"></div>`;
+  m.appendChild(c);$('#capbtn').onclick=()=>$('#cap').click();
+  $('#cap').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;let b64;try{b64=await shrink(f)}catch(err){toast('사진 처리 실패');return}
+    const th=el('img',{src:'data:image/jpeg;base64,'+b64,style:'width:60px;height:60px;object-fit:cover;border-radius:8px;opacity:.4'});$('#thumbs').prepend(th);
+    try{const path='y/'+uuid()+'.jpg';const up=await sb.storage.from('photos').upload(path,b64ToBlob(b64,'image/jpeg'),{contentType:'image/jpeg'});if(up.error)throw up.error;
+      const {error}=await sb.from('buy_drafts').insert({photo_path:path,status:'new',source:'phone'});if(error)throw error;
+      th.style.opacity='1';sent++;$('#sc').textContent='전송: '+sent+'장';}catch(err){th.style.outline='2px solid var(--bad)';toast('전송 실패: '+(err.message||err))}}}
+
+/* ---- 사입 (컴퓨터: 검토/알림) ---- */
+function viewBuy(m){if(!session){m.appendChild(infoCard('로그인이 필요합니다. <b>설정</b> 탭에서 로그인하세요.'));return}
+  if(!LS.get('gm_key',''))m.appendChild(infoCard('⚠ <b>설정</b> 탭에서 Gemini 키를 입력해야 OCR이 동작합니다.'));
+  const two=twoPane();let L,R=null;
+  if(two){const w=el('div',{className:'two'});L=el('div',{className:'card'});R=el('div');w.appendChild(L);w.appendChild(R);m.appendChild(w);}
+  else{if(curDraft){reviewOneInv(m,curDraft,true);return}L=el('div',{className:'card'});m.appendChild(L);}
+  function detail(){if(!R)return;R.innerHTML='';if(curDraft)reviewOneInv(R,curDraft,false);else R.innerHTML='<div class="card"><p class="mut">왼쪽에서 장기를 선택하세요.</p></div>'}
+  async function fill(force){
+    const {data:drafts}=await sb.from('buy_drafts').select('*').in('status',['new','processing','pending']).order('created_at');
+    const {data:als}=await sb.from('alerts').select('*').eq('resolved',false).order('created_at',{ascending:false}).limit(100);
+    const pend=(drafts||[]).filter(d=>d.status==='pending');const busy=(drafts||[]).length-pend.length;
+    const sig=JSON.stringify([busy,(pend).map(d=>d.id+':'+((d.items||[]).length)+':'+(d.vendor||'')),(als||[]).map(a=>a.id),curDraft&&curDraft.id]);
+    if(!force&&sig===buySig)return;buySig=sig;
+    L.innerHTML=`<div style="display:flex;align-items:center"><h2 style="flex:1;margin:0">사입</h2><button class="iconbtn" id="refresh">↻ 지금 인식</button></div>
+      <div class="section-tt">입력 필요${busy?' · AI 처리중 '+busy+'장':''}</div><div id="need"></div>
+      <div class="section-tt">사입가 변동 알림</div><div id="al"></div>`;
+    const need=$('#need',L);
+    if(!pend.length)need.innerHTML='<p class="mini">없음</p>';
+    else pend.forEach(d=>{const v=resolveVendorInv(d.vendor||'')||d.vendor||'거래처 미정';
+      const memo=(()=>{try{return JSON.parse(d.memo||'{}')}catch(e){return{}}})();
+      const failed=(!d.items||d.items.length===0);const reason=memo.err?('⚠ 오류: '+String(memo.err).slice(0,60)):(failed?'⚠ 인식 결과 없음':'품목 '+d.items.length+'개');
+      const row=el('div',{className:'vrow'});if(curDraft&&curDraft.id===d.id)row.style.background='var(--card2)';
+      row.innerHTML=`<img data-ph="${esc(d.photo_path)}" style="width:42px;height:42px;object-fit:cover;border-radius:8px;background:#000"><div style="flex:1"><b>${esc(v)}</b> <span class="mini">${d.trade_date||''}</span><div class="mini" style="${failed?'color:var(--warn)':''}">${esc(reason)}</div></div>${failed?`<button class="iconbtn" data-re="${d.id}">⟳ 다시 인식</button>`:''}<button class="iconbtn bad" data-del="${d.id}">✕</button>`;
+      row.onclick=e=>{
+        if(e.target.dataset.re){sb.from('buy_drafts').update({status:'new',items:null,memo:null,vendor:null}).eq('id',d.id).then(()=>{toast('다시 인식 중...');ocrPump().then(()=>fill(true))});return}
+        if(e.target.dataset.del){sb.from('buy_drafts').update({status:'discarded'}).eq('id',d.id).then(()=>{if(curDraft&&curDraft.id===d.id)curDraft=null;two?(detail(),fill(true)):render()});return}
+        curDraft=d;if(two){detail();fill(true)}else render()};need.appendChild(row)});
+    signImgs(need);
+    const al=$('#al',L);
+    if(!als||!als.length)al.innerHTML='<p class="mini">없음</p>';
+    else als.forEach(a=>{const row=el('div',{className:'vrow'});
+      row.innerHTML=`<div style="flex:1"><span class="mini">${esc(a.vendor||'')}</span><div>${esc(a.message)}</div></div><button class="iconbtn" data-ok="${a.id}">확인</button>`;
+      row.querySelector('[data-ok]').onclick=()=>sb.from('alerts').update({resolved:true}).eq('id',a.id).then(fill);al.appendChild(row)});
+    $('#refresh',L).onclick=()=>{toast('인식 중...');ocrPump().then(()=>fill(true))};
+  }
+  buySig='';fill(true);if(two)detail();
+  buyPoll=setInterval(()=>{ocrPump().then(()=>{if(tab==='사입'&&!curDraft&&L.isConnected)fill()})},4000);ocrPump();
+}
+
+async function reviewOneInv(parent,d,withBack){
+  const lines=(d.items||[]).map(it=>({name:it.name||'',qty:Number(it.qty)||0,price:Number(it.price)||0,barcode_id:it.barcode_id||null,expiry:it.expiry||'',label:'',cur:null}));
+  const wrap=el('div',{className:'two'});
+  const left=el('div',{className:'card'});left.innerHTML=`<h2>장기 사진</h2><img class="photo" data-ph="${esc(d.photo_path)}" style="cursor:zoom-in">`;parent.appendChild(wrap);
+  const right=el('div',{className:'card'});
+  right.innerHTML=`<h2>사입 확인</h2>
+    <label>거래처</label><input id="rv" list="rvl" value="${esc(resolveVendorInv(d.vendor||''))}" placeholder="거래처명 (새 거래처면 그대로 입력)">
+    <datalist id="rvl">${vendors.map(v=>`<option>${esc(v)}</option>`).join('')}</datalist>
+    <label>거래일자</label><input id="rd" type="date" value="${d.trade_date||today()}">
+    <div id="lwrap" style="margin-top:10px"></div>
+    <button class="btn gray" id="addrow" style="margin-top:6px">+ 품목 추가</button>
+    <div class="row" style="margin-top:12px"><button class="btn ok" id="save">💾 사입 저장 (재고 반영)</button></div>
+    <div class="row" style="margin-top:8px">${withBack?'<button class="btn gray" id="back">← 목록</button>':''}<button class="btn bad" id="del">장기 삭제</button></div>
+    <p class="mini" id="msg"></p>`;
+  wrap.appendChild(left);wrap.appendChild(right);
+  signImgs(left);left.querySelector('img').onclick=()=>showPhoto(d.photo_path);
+  const lw=$('#lwrap',right);
+  function drawLines(){lw.innerHTML='';lines.forEach((l,i)=>{const matched=!!l.barcode_id;
+    const diff=(matched&&l.cur!=null&&Number(l.price)>0&&Math.round(l.cur)!==Math.round(l.price));
+    const card=el('div',{className:'bcard'});
+    card.innerHTML=`<div class="bhead">
+        <input value="${esc(l.name)}" data-i="${i}" data-k="name" placeholder="품목명" style="flex:2">
+        <input type="number" value="${l.qty}" data-i="${i}" data-k="qty" title="개수" style="width:54px;flex:0 0 54px">
+        <input type="number" value="${l.price}" data-i="${i}" data-k="price" title="단가" style="width:76px;flex:0 0 76px">
+        <button class="iconbtn bad" data-del="${i}">×</button></div>
+      <div style="margin-top:6px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <button class="iconbtn" data-pick="${i}" style="${matched?'':'outline:2px solid var(--bad);color:#fca5a5'}">${matched?esc(l.label||'...'):'⚠ 바코드 지정'}</button>
+        ${diff?`<span class="tag" style="background:#2a1f12;border-color:var(--warn);color:#f5d9a8">${won(l.cur)} → ${won(l.price)}</span>`:''}
+        <span class="mini">유효기간</span><input type="date" value="${l.expiry||''}" data-i="${i}" data-k="expiry" style="width:130px"></div>`;
+    lw.appendChild(card)})}
+  async function enrich(){for(const l of lines){
+    if(l.barcode_id){const lb=await barcodeLabel(l.barcode_id);l.label=lb.label;l.cur=lb.cost}
+    else{const s=await suggestBarcode(l.name,l.price);if(s.barcode_id){l.barcode_id=s.barcode_id;const lb=await barcodeLabel(s.barcode_id);l.label=lb.label;l.cur=lb.cost}}}drawLines()}
+  drawLines();enrich();
+  right.addEventListener('input',e=>{const i=e.target.dataset.i,k=e.target.dataset.k;if(i==null)return;
+    lines[i][k]=(k==='qty'||k==='price')?(Number(e.target.value)||0):e.target.value});
+  right.addEventListener('click',async e=>{const t=e.target;
+    if(t.dataset.del!=null){lines.splice(Number(t.dataset.del),1);drawLines();return}
+    if(t.dataset.pick!=null){const i=Number(t.dataset.pick);pickBarcode(async bid=>{lines[i].barcode_id=bid;const lb=await barcodeLabel(bid);lines[i].label=lb.label;lines[i].cur=lb.cost;drawLines()})}});
+  $('#addrow',right).onclick=()=>{lines.push({name:'',qty:1,price:0,barcode_id:null,expiry:'',label:'',cur:null});drawLines()};
+  if(withBack&&$('#back',right))$('#back',right).onclick=()=>{curDraft=null;render()};
+  $('#del',right).onclick=async()=>{if(!confirm('이 장기를 삭제할까요?'))return;await sb.from('buy_drafts').update({status:'discarded'}).eq('id',d.id);curDraft=null;render();toast('삭제됨')};
+  $('#save',right).onclick=async()=>{const vendor=$('#rv',right).value.trim(),date=$('#rd',right).value;
+    if(!vendor){$('#msg',right).textContent='거래처를 입력하세요.';return}
+    const un=lines.filter(l=>l.name&&!l.barcode_id);if(un.length){$('#msg',right).textContent=`바코드 미지정 ${un.length}건 — 먼저 지정하세요.`;return}
+    const btn=$('#save',right);btn.disabled=true;btn.innerHTML='<span class="spin"></span> 저장 중';
+    try{const vid=await ensureVendorId(vendor);const orig=cleanName(d.vendor||'');
+      if(orig&&orig.length>=2&&orig!==cleanName(vendor))await sb.from('vendor_alias').upsert({alias:orig,vendor_id:vid},{onConflict:'alias'});
+      await loadVendors();
+      const r=await commitBuyInv(vendor,date,lines,d.photo_path);
+      await sb.from('buy_drafts').update({status:'done',vendor,trade_date:date,items:lines.map(l=>({name:l.name,qty:l.qty,price:l.price,barcode_id:l.barcode_id,expiry:l.expiry||null}))}).eq('id',d.id);
+      curDraft=null;render();toast(`사입 저장 (${r.n}품목)`+(r.alerts?` · 변동 ${r.alerts}건`:''));
+    }catch(err){$('#msg',right).textContent='⚠ '+err.message;btn.disabled=false;btn.innerHTML='💾 사입 저장 (재고 반영)'}}
+}
+
+function pickBarcode(cb){
+  const o=el('div',{className:'ov'});const card=el('div',{className:'card',style:'width:460px;max-width:95vw;max-height:82vh;overflow:auto;margin:0'});
+  card.innerHTML=`<div style="display:flex;align-items:center"><h2 style="flex:1;margin:0">바코드 선택</h2><button class="iconbtn" id="x">✕</button></div>
+    <input id="pq" placeholder="상품명·바코드 검색"><div id="pl" style="margin-top:8px"></div>`;
+  o.appendChild(card);document.body.appendChild(o);o.onclick=e=>{if(e.target===o)o.remove()};$('#x',card).onclick=()=>o.remove();
+  let t=null;async function draw(){const box=$('#pl',card);const list=await searchProducts($('#pq',card).value);box.innerHTML='';
+    list.forEach(p=>{const row=el('div',{className:'vrow'});row.innerHTML=`<div style="flex:1">${esc(p.name)}${p.maker?` <span class="tag">${esc(p.maker)}</span>`:''}</div><span class="mini">▼</span>`;
+      const sub=el('div',{style:'display:none;padding:2px 0 8px 10px'});
+      row.onclick=async()=>{if(sub.style.display==='none'){const {data:bcs}=await sb.from('barcodes').select('*').eq('product_id',p.id).order('pack_qty');sub.innerHTML='';
+        (bcs||[]).forEach(b=>{const br=el('div',{className:'vrow'});const unit=b.unit_name||(b.pack_qty>1?b.pack_qty+'개입':'낱개');
+          br.innerHTML=`<div style="flex:1">${esc(unit)} · 사입 ${won(b.cost_price)} <span class="mini">${esc(b.barcode||'')}</span></div>`;
+          br.onclick=ev=>{ev.stopPropagation();o.remove();cb(b.id)};sub.appendChild(br)});
+        const add=el('button',{className:'iconbtn',textContent:'+ 이 상품에 바코드 추가',style:'margin-top:4px'});
+        add.onclick=async ev=>{ev.stopPropagation();const {data}=await sb.from('barcodes').insert({product_id:p.id,pack_qty:1}).select().single();o.remove();cb(data.id)};sub.appendChild(add);
+        sub.style.display='block'}else sub.style.display='none'};box.appendChild(row);box.appendChild(sub)})}
+  $('#pq',card).oninput=()=>{clearTimeout(t);t=setTimeout(draw,250)};draw()}
+
+/* ---- 품목 ---- */
+async function viewItems(m){
+  if(!session){m.appendChild(infoCard('로그인이 필요합니다. <b>설정</b> 탭에서 로그인하세요.'));return}
+  const two=twoPane();const listCard=el('div',{className:'card'});let R=null;
+  if(two){const w=el('div',{className:'ml'});const r=el('div');w.appendChild(listCard);w.appendChild(r);m.appendChild(w);R=r}
+  else{if(curPid){productDetail(m,curPid,true);return}m.appendChild(listCard)}
+  function showDetail(){if(!R)return;R.innerHTML='';if(curPid)productDetail(R,curPid,false);else R.innerHTML='<div class="card"><p class="mut">왼쪽에서 상품을 선택하세요.</p></div>'}
+  function pick(id){curPid=id;if(two)showDetail();else render()}
+  listCard.innerHTML=`<div style="display:flex;gap:8px;align-items:center"><h2 style="margin:0;flex:1">품목</h2><button class="iconbtn" id="padd">＋상품</button></div>
+    <input id="q" placeholder="상품명·바코드 검색" value="${esc(curQ)}" style="margin-top:8px"><div id="plist" style="margin-top:8px"></div>`;
+  async function draw(){const box=$('#plist',listCard);box.innerHTML='<p class="mini">불러오는 중...</p>';
+    const list=await searchProducts(curQ);box.innerHTML='';
+    box.insertAdjacentHTML('beforeend',`<div class="mini" style="margin-bottom:6px">${list.length}개${list.length>=80?'+ (검색으로 좁히기)':''}</div>`);
+    list.forEach(p=>{const row=el('div',{className:'vrow'});if(p.id===curPid)row.style.background='var(--card2)';
+      row.innerHTML=`<div style="flex:1">${esc(p.name)}${p.maker?` <span class="tag">${esc(p.maker)}</span>`:''}</div>`;row.onclick=()=>pick(p.id);box.appendChild(row)})}
+  let t=null;$('#q',listCard).oninput=e=>{curQ=e.target.value;clearTimeout(t);t=setTimeout(draw,250)};
+  $('#padd',listCard).onclick=()=>{const name=prompt('새 상품명');if(!name)return;
+    sb.from('products').insert({name:name.trim()}).select().single().then(({data,error})=>{if(error){toast('실패: '+error.message);return}curPid=data.id;toast('상품 추가');render()})};
+  draw();if(two)showDetail()}
+
+async function productDetail(parent,pid,withBack){
+  const {p,bcs,lots}=await loadProduct(pid);if(!p){parent.innerHTML='<div class="card"><p class="warnbox">상품을 찾을 수 없습니다.</p></div>';return}
+  const lotsBy={};bcs.forEach(b=>lotsBy[b.id]=[]);lots.forEach(l=>{(lotsBy[l.barcode_id]=lotsBy[l.barcode_id]||[]).push(l)});
+  const c=el('div',{className:'card'});
+  c.innerHTML=`<div style="display:flex;gap:8px;align-items:center">${withBack?'<button class="iconbtn" id="back">←</button>':''}
+      <input id="pname" value="${esc(p.name)}" style="flex:1;font-weight:700">
+      <button class="iconbtn" id="pmerge">합치기</button><button class="iconbtn bad" id="pdel">삭제</button></div>
+    <label>제조사</label><input id="pmaker" value="${esc(p.maker||'')}">
+    <div id="bwrap" style="margin-top:12px"></div>
+    <button class="btn gray" id="baddbtn" style="margin-top:4px">+ 바코드 추가</button>`;
+  parent.appendChild(c);
+  if(withBack)$('#back').onclick=()=>{curPid=null;render()};
+  $('#pname').onchange=e=>sb.from('products').update({name:e.target.value.trim()}).eq('id',pid).then(()=>toast('상품명 저장'));
+  $('#pmaker').onchange=e=>sb.from('products').update({maker:e.target.value.trim()||null}).eq('id',pid).then(()=>toast('제조사 저장'));
+  $('#pdel').onclick=async()=>{if(!confirm('이 상품과 바코드·로트를 모두 삭제할까요?'))return;await sb.from('products').delete().eq('id',pid);curPid=null;toast('삭제됨');render()};
+  $('#pmerge').onclick=()=>mergePopup(pid,p.name);
+  $('#baddbtn').onclick=async()=>{await sb.from('barcodes').insert({product_id:pid,pack_qty:1});reloadDetail(parent,pid,withBack)};
+  const bw=$('#bwrap');
+  bcs.forEach(b=>{const totalStock=(lotsBy[b.id]||[]).reduce((s,l)=>s+(Number(l.qty)||0),0);const bd=el('div',{className:'bcard'});
+    bd.innerHTML=`<div class="bhead">
+        <input value="${esc(b.barcode||'')}" data-b="${b.id}" data-f="barcode" placeholder="바코드" style="flex:2">
+        <input value="${esc(b.unit_name||'')}" data-b="${b.id}" data-f="unit_name" placeholder="단위" style="width:70px;flex:0 0 70px">
+        <input type="number" value="${b.pack_qty||1}" data-b="${b.id}" data-f="pack_qty" title="포장수량" style="width:64px;flex:0 0 64px">
+        <button class="iconbtn bad" data-bdel="${b.id}">×</button></div>
+      <div class="row" style="margin-top:6px"><div><label>판매가</label><input type="number" value="${b.sale_price||0}" data-b="${b.id}" data-f="sale_price"></div>
+        <div><label>사입가</label><input type="number" value="${b.cost_price||0}" data-b="${b.id}" data-f="cost_price"></div></div>
+      <div style="margin-top:8px"><div class="mini">로트 (유효기간·수량) · 재고합 <b>${won(totalStock)}</b></div>
+        <table><tbody data-lots="${b.id}"></tbody></table>
+        <button class="iconbtn" data-laddl="${b.id}" style="margin-top:4px">+ 로트</button></div>`;
+    bw.appendChild(bd);const tb=bd.querySelector(`[data-lots="${b.id}"]`);
+    (lotsBy[b.id]||[]).forEach(l=>{const tr=el('tr');
+      tr.innerHTML=`<td><input type="date" value="${l.expiry||''}" data-l="${l.id}" data-lf="expiry" style="width:130px"></td>
+        <td><input type="number" value="${l.qty||0}" data-l="${l.id}" data-lf="qty" style="width:80px"></td>
+        <td><button class="iconbtn bad" data-ldel="${l.id}">×</button></td>`;tb.appendChild(tr)})});
+  c.addEventListener('change',async e=>{const t=e.target;
+    if(t.dataset.b&&t.dataset.f){const f=t.dataset.f;let v=t.value;if(f==='pack_qty'||f==='sale_price'||f==='cost_price')v=Number(v)||0;else v=v.trim()||null;
+      await sb.from('barcodes').update({[f]:v}).eq('id',t.dataset.b);toast('저장')}
+    else if(t.dataset.l&&t.dataset.lf){const f=t.dataset.lf;let v=f==='qty'?(Number(t.value)||0):(t.value||null);
+      await sb.from('lots').update({[f]:v}).eq('id',t.dataset.l);toast('저장');if(f==='qty')reloadDetail(parent,pid,withBack)}});
+  c.addEventListener('click',async e=>{const t=e.target;
+    if(t.dataset.bdel){if(!confirm('이 바코드와 로트를 삭제할까요?'))return;await sb.from('barcodes').delete().eq('id',t.dataset.bdel);reloadDetail(parent,pid,withBack)}
+    else if(t.dataset.ldel){await sb.from('lots').delete().eq('id',t.dataset.ldel);reloadDetail(parent,pid,withBack)}
+    else if(t.dataset.laddl){await sb.from('lots').insert({barcode_id:Number(t.dataset.laddl),qty:0});reloadDetail(parent,pid,withBack)}})}
+function reloadDetail(parent,pid,withBack){parent.innerHTML='';productDetail(parent,pid,withBack)}
+
+function mergePopup(pid,pname){
+  const o=el('div',{className:'ov'});const card=el('div',{className:'card',style:'width:420px;max-width:94vw;max-height:80vh;overflow:auto;margin:0'});
+  card.innerHTML=`<div style="display:flex;align-items:center"><h2 style="flex:1;margin:0">"${esc(pname)}" 를 다른 상품에 합치기</h2><button class="iconbtn" id="x">✕</button></div>
+    <p class="mini">선택한 상품으로 이 상품의 바코드를 전부 옮기고, 이 상품은 삭제됩니다.</p>
+    <input id="mq" placeholder="합칠 대상 상품 검색"><div id="mlist" style="margin-top:8px"></div>`;
+  o.appendChild(card);document.body.appendChild(o);o.onclick=e=>{if(e.target===o)o.remove()};$('#x',card).onclick=()=>o.remove();
+  let t=null;$('#mq',card).oninput=e=>{clearTimeout(t);t=setTimeout(async()=>{const box=$('#mlist',card);
+    const list=(await searchProducts(e.target.value)).filter(p=>p.id!==pid);box.innerHTML='';
+    list.forEach(p=>{const row=el('div',{className:'vrow'});row.innerHTML=`<div style="flex:1">${esc(p.name)}</div>`;
+      row.onclick=async()=>{if(!confirm(`"${pname}" → "${p.name}" 로 합칠까요?`))return;
+        await sb.from('barcodes').update({product_id:p.id}).eq('product_id',pid);await sb.from('products').delete().eq('id',pid);
+        o.remove();curPid=p.id;toast('합침 완료');render()};box.appendChild(row)})},250)}}
+
+/* ---- 설정 ---- */
+function viewSettings(m){
+  const c=el('div',{className:'card'});
+  c.innerHTML=`<h2>서버</h2><label>Project URL</label><input id="su" value="${esc(LS.get('sb_url','')||DEF_URL)}" placeholder="https://xxxx.supabase.co">
+    <label>anon / publishable key</label><input id="sk" value="${esc(LS.get('sb_key','')||DEF_KEY)}"><button class="btn gray" id="ssave" style="margin-top:10px">서버 저장</button>`;m.appendChild(c);
+  const a=el('div',{className:'card'});
+  a.innerHTML=`<h2>로그인</h2><p class="mini" id="ast">${session?('✅ '+session.user.email):'미로그인'}</p>
+    ${session?'<button class="btn gray" id="out">로그아웃</button>':`<label>이메일</label><input id="ae"><label>비밀번호</label><input id="ap" type="password"><button class="btn" id="in" style="margin-top:10px">로그인</button>`}`;m.appendChild(a);
+  const g=el('div',{className:'card'});
+  g.innerHTML=`<h2>AI 인식 (Gemini)</h2><p class="mini">컴퓨터에서만 OCR이 돌아갑니다. 폰은 촬영·전송만.</p>
+    <label>Gemini API 키</label><input id="gk" value="${esc(LS.get('gm_key',''))}">
+    <label>모델명</label><input id="gm" value="${esc(LS.get('gm_model','gemini-3.8-flash'))}">
+    <button class="btn gray" id="gsave" style="margin-top:10px">AI 설정 저장</button>`;m.appendChild(g);
+  $('#ssave').onclick=()=>{LS.set('sb_url',$('#su').value.trim());LS.set('sb_key',$('#sk').value.trim());connectSB();refreshSession().then(async()=>{await loadVendors();render()});toast('서버 저장')};
+  if($('#in'))$('#in').onclick=async()=>{if(!sb){toast('먼저 서버 저장');return}const {error}=await sb.auth.signInWithPassword({email:$('#ae').value.trim(),password:$('#ap').value});if(error){$('#ast').textContent='로그인 실패: '+error.message;return}await refreshSession();await loadVendors();render();toast('로그인 완료')};
+  if($('#out'))$('#out').onclick=async()=>{await sb.auth.signOut();session=null;render();toast('로그아웃')};
+  $('#gsave').onclick=()=>{LS.set('gm_key',$('#gk').value.trim());LS.set('gm_model',$('#gm').value.trim()||'gemini-3.8-flash');toast('AI 설정 저장')};
+}
+(async function boot(){connectSB();await refreshSession();await loadVendors();render();
+  setInterval(()=>{if(session&&!isTouch){ocrPump();if(tab!=='사입')refreshCount()}},7000)})();
+</script></body></html>
