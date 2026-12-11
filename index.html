@@ -76,6 +76,7 @@ async function geminiOCR(b64){
 - supply=에누리 후·부가세 전 금액, total_due=부가세 포함 최종 결제액. 없으면 0.
 - 합계·소계·결제 줄은 items에서 제외.
 - 손으로 친 동그라미·체크·밑줄 등 표시는 무시하고, 인쇄된 숫자를 읽으세요.
+- 표의 모든 품목 줄을 번호(1,2,3...) 순서대로 빠짐없이 넣으세요. 같은 품목이 여러 줄이면 각각 넣고, 첫 품목 줄이 헤더(품명·규격·수량·단가 글자)와 겹쳐 있어도 반드시 포함하세요.
 - 품목이 한 줄이라도 있으면 반드시 items에 넣으세요. 거래처명은 상단 회사명에서 읽으세요.`;
   const body={contents:[{parts:[{text:prompt},{inline_data:{mime_type:'image/jpeg',data:b64}}]}],
     generationConfig:{temperature:0,maxOutputTokens:4096,thinkingConfig:{thinkingBudget:0}}};
@@ -89,7 +90,7 @@ async function geminiOCR(b64){
   o.total_due=Number(o.total_due)||0;o.supply=Number(o.supply)||0;return o}
 
 /* ===== 거래처 ===== */
-function cleanName(s){return String(s||'').replace(/주식회사|\(주\)|㈜|\(유\)|유한회사|주\)|\s|·|,|\.|\-|\(|\)/g,'').trim()}
+function cleanName(s){return String(s||'').replace(/주식회사|\(주\)|㈜|\(유\)|유한회사|주\)|\s|·|,|\.|\-|\(|\)|\/|\\|＊|\*/g,'').trim()}
 async function loadVendors(){if(!sb||!session)return;
   const {data:vs}=await sb.from('vendors').select('id,name').order('name');
   vendors=(vs||[]).map(v=>v.name);const idmap={};(vs||[]).forEach(v=>idmap[v.id]=v.name);
@@ -133,15 +134,16 @@ async function suggestBarcode(name,price){const clean=cleanName(name);if(!clean)
 
 /* ===== 사입 저장(재고 반영 + 변동알림 + 학습) ===== */
 async function commitBuyInv(vendorName,date,lines,photo_path){
-  const good=lines.filter(l=>l.barcode_id&&(Number(l.qty)||0)!==0);
-  if(!good.length)throw new Error('바코드가 지정된 품목이 없습니다.');
-  const batch=uuid();const als=[];
-  for(const l of good){
+  const flat=[];
+  lines.forEach(l=>{if(!l.barcode_id)return;(l.lots||[]).forEach(t=>{if((Number(t.qty)||0)!==0)flat.push({name:l.name,barcode_id:l.barcode_id,qty:t.qty,price:t.price,expiry:t.expiry})})});
+  if(!flat.length)throw new Error('바코드·수량이 지정된 품목이 없습니다.');
+  const batch=uuid();const als=[];const priced={};
+  for(const l of flat){
     const {data:bc}=await sb.from('barcodes').select('id,cost_price').eq('id',l.barcode_id).single();
     const nc=Number(l.price)||0;
-    if(nc>0&&Math.round(Number(bc.cost_price)||0)!==Math.round(nc)){
+    if(nc>0&&Math.round(Number(bc.cost_price)||0)!==Math.round(nc)&&!priced[l.barcode_id]){
       als.push({kind:'price_change',vendor:vendorName,message:`${l.name} 사입가 ${won(bc.cost_price)} → ${won(nc)}`,batch_id:batch});
-      await sb.from('barcodes').update({cost_price:nc}).eq('id',l.barcode_id)}
+      await sb.from('barcodes').update({cost_price:nc}).eq('id',l.barcode_id);priced[l.barcode_id]=1}
     const exp=l.expiry||null;const add=Math.abs(Number(l.qty)||0);
     let qy=sb.from('lots').select('id,qty').eq('barcode_id',l.barcode_id);qy=exp?qy.eq('expiry',exp):qy.is('expiry',null);
     const {data:ex}=await qy.limit(1);
@@ -151,7 +153,7 @@ async function commitBuyInv(vendorName,date,lines,photo_path){
     await sb.from('buys').insert({vendor:vendorName,date:date||null,barcode_id:l.barcode_id,item_name:l.name,qty:add,cost_price:nc,batch_id:batch,photo_path:photo_path||null});
   }
   if(als.length)await sb.from('alerts').insert(als);
-  return {n:good.length,alerts:als.length}}
+  return {n:flat.length,alerts:als.length}}
 
 /* ===== OCR 펌프(컴퓨터에서 백그라운드 처리) ===== */
 let ocrBusy=false;
@@ -256,12 +258,14 @@ function viewBuy(m){if(!session){m.appendChild(infoCard('로그인이 필요합�
 }
 
 async function reviewOneInv(parent,d,withBack){
-  const lines=(d.items||[]).map(it=>({name:it.name||'',qty:Number(it.qty)||0,price:Number(it.price)||0,barcode_id:it.barcode_id||null,expiry:it.expiry||'',label:'',cur:null}));
+  const lines=(d.items||[]).map(it=>({name:it.name||'',barcode_id:it.barcode_id||null,label:'',cur:null,
+    lots:(it.lots&&it.lots.length)?it.lots.map(t=>({qty:Number(t.qty)||0,price:Number(t.price)||0,expiry:t.expiry||''}))
+                                  :[{qty:Number(it.qty)||0,price:Number(it.price)||0,expiry:it.expiry||''}]}));
   const wrap=el('div',{className:'two'});
   const left=el('div',{className:'card'});left.innerHTML=`<h2>장기 사진</h2><img class="photo" data-ph="${esc(d.photo_path)}" style="cursor:zoom-in">`;parent.appendChild(wrap);
   const right=el('div',{className:'card'});
   right.innerHTML=`<h2>사입 확인</h2>
-    <label>거래처</label><input id="rv" list="rvl" value="${esc(resolveVendorInv(d.vendor||''))}" placeholder="거래처명 (새 거래처면 그대로 입력)">
+    <label>거래처</label><input id="rv" list="rvl" value="${esc(resolveVendorInv(d.vendor||'')||d.vendor||'')}" placeholder="거래처명 (새 거래처면 그대로 입력)">
     <datalist id="rvl">${vendors.map(v=>`<option>${esc(v)}</option>`).join('')}</datalist>
     <label>거래일자</label><input id="rd" type="date" value="${d.trade_date||today()}">
     <div id="lwrap" style="margin-top:10px"></div>
@@ -273,28 +277,36 @@ async function reviewOneInv(parent,d,withBack){
   signImgs(left);left.querySelector('img').onclick=()=>showPhoto(d.photo_path);
   const lw=$('#lwrap',right);
   function drawLines(){lw.innerHTML='';lines.forEach((l,i)=>{const matched=!!l.barcode_id;
-    const diff=(matched&&l.cur!=null&&Number(l.price)>0&&Math.round(l.cur)!==Math.round(l.price));
     const card=el('div',{className:'bcard'});
-    card.innerHTML=`<div class="bhead">
-        <input value="${esc(l.name)}" data-i="${i}" data-k="name" placeholder="품목명" style="flex:2">
-        <input type="number" value="${l.qty}" data-i="${i}" data-k="qty" title="개수" style="width:54px;flex:0 0 54px">
-        <input type="number" value="${l.price}" data-i="${i}" data-k="price" title="단가" style="width:76px;flex:0 0 76px">
-        <button class="iconbtn bad" data-del="${i}">×</button></div>
-      <div style="margin-top:6px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-        <button class="iconbtn" data-pick="${i}" style="${matched?'':'outline:2px solid var(--bad);color:#fca5a5'}">${matched?esc(l.label||'...'):'⚠ 바코드 지정'}</button>
-        ${diff?`<span class="tag" style="background:#2a1f12;border-color:var(--warn);color:#f5d9a8">${won(l.cur)} → ${won(l.price)}</span>`:''}
-        <span class="mini">유효기간</span><input type="date" value="${l.expiry||''}" data-i="${i}" data-k="expiry" style="width:130px"></div>`;
+    let lotsHtml='';
+    l.lots.forEach((t,j)=>{const diff=(matched&&l.cur!=null&&Number(t.price)>0&&Math.round(l.cur)!==Math.round(t.price));
+      lotsHtml+=`<div style="display:flex;gap:6px;align-items:center;margin-top:6px;flex-wrap:wrap">
+        <input type="number" value="${t.qty}" data-i="${i}" data-j="${j}" data-lk="qty" placeholder="수량" style="width:72px;flex:0 0 72px">
+        <input type="number" value="${t.price}" data-i="${i}" data-j="${j}" data-lk="price" placeholder="단가" style="width:92px;flex:0 0 92px">
+        <input type="date" value="${t.expiry||''}" data-i="${i}" data-j="${j}" data-lk="expiry" style="flex:1;min-width:132px">
+        ${l.lots.length>1?`<button class="iconbtn bad" data-dl="${i}_${j}">×</button>`:''}
+        ${diff?`<span class="tag" style="background:#2a1f12;border-color:var(--warn);color:#f5d9a8">현재 ${won(l.cur)}</span>`:''}</div>`});
+    card.innerHTML=`<input value="${esc(l.name)}" data-i="${i}" data-k="name" placeholder="품목명" style="width:100%;font-weight:600">
+      <div style="display:flex;gap:8px;align-items:center;margin-top:6px">
+        <button class="iconbtn" data-pick="${i}" style="flex:1;text-align:left;${matched?'':'outline:2px solid var(--bad);color:#fca5a5'}">${matched?esc(l.label||'...'):'⚠ 바코드 지정'}</button>
+        <button class="iconbtn bad" data-del="${i}">품목삭제</button></div>
+      <div class="mini" style="margin-top:8px">수량 · 단가 · 유효기간</div>
+      ${lotsHtml}
+      <button class="iconbtn" data-al="${i}" style="margin-top:6px">+ 유효기간 추가</button>`;
     lw.appendChild(card)})}
   async function enrich(){for(const l of lines){
     if(l.barcode_id){const lb=await barcodeLabel(l.barcode_id);l.label=lb.label;l.cur=lb.cost}
-    else{const s=await suggestBarcode(l.name,l.price);if(s.barcode_id){l.barcode_id=s.barcode_id;const lb=await barcodeLabel(s.barcode_id);l.label=lb.label;l.cur=lb.cost}}}drawLines()}
+    else{const s=await suggestBarcode(l.name,(l.lots[0]||{}).price||0);if(s.barcode_id){l.barcode_id=s.barcode_id;const lb=await barcodeLabel(s.barcode_id);l.label=lb.label;l.cur=lb.cost}}}drawLines()}
   drawLines();enrich();
-  right.addEventListener('input',e=>{const i=e.target.dataset.i,k=e.target.dataset.k;if(i==null)return;
-    lines[i][k]=(k==='qty'||k==='price')?(Number(e.target.value)||0):e.target.value});
+  right.addEventListener('input',e=>{const t=e.target,i=t.dataset.i;if(i==null)return;
+    if(t.dataset.k==='name'){lines[i].name=t.value;return}
+    const j=t.dataset.j,lk=t.dataset.lk;if(j!=null&&lk)lines[i].lots[j][lk]=(lk==='expiry')?t.value:(Number(t.value)||0)});
   right.addEventListener('click',async e=>{const t=e.target;
     if(t.dataset.del!=null){lines.splice(Number(t.dataset.del),1);drawLines();return}
+    if(t.dataset.al!=null){const i=Number(t.dataset.al);lines[i].lots.push({qty:0,price:(lines[i].lots[0]||{}).price||0,expiry:''});drawLines();return}
+    if(t.dataset.dl!=null){const [i,j]=t.dataset.dl.split('_').map(Number);lines[i].lots.splice(j,1);drawLines();return}
     if(t.dataset.pick!=null){const i=Number(t.dataset.pick);pickBarcode(async bid=>{lines[i].barcode_id=bid;const lb=await barcodeLabel(bid);lines[i].label=lb.label;lines[i].cur=lb.cost;drawLines()})}});
-  $('#addrow',right).onclick=()=>{lines.push({name:'',qty:1,price:0,barcode_id:null,expiry:'',label:'',cur:null});drawLines()};
+  $('#addrow',right).onclick=()=>{lines.push({name:'',barcode_id:null,label:'',cur:null,lots:[{qty:1,price:0,expiry:''}]});drawLines()};
   if(withBack&&$('#back',right))$('#back',right).onclick=()=>{curDraft=null;render()};
   $('#del',right).onclick=async()=>{if(!confirm('이 장기를 삭제할까요?'))return;await sb.from('buy_drafts').update({status:'discarded'}).eq('id',d.id);curDraft=null;render();toast('삭제됨')};
   $('#save',right).onclick=async()=>{const vendor=$('#rv',right).value.trim(),date=$('#rd',right).value;
@@ -305,8 +317,8 @@ async function reviewOneInv(parent,d,withBack){
       if(orig&&orig.length>=2&&orig!==cleanName(vendor))await sb.from('vendor_alias').upsert({alias:orig,vendor_id:vid},{onConflict:'alias'});
       await loadVendors();
       const r=await commitBuyInv(vendor,date,lines,d.photo_path);
-      await sb.from('buy_drafts').update({status:'done',vendor,trade_date:date,items:lines.map(l=>({name:l.name,qty:l.qty,price:l.price,barcode_id:l.barcode_id,expiry:l.expiry||null}))}).eq('id',d.id);
-      curDraft=null;render();toast(`사입 저장 (${r.n}품목)`+(r.alerts?` · 변동 ${r.alerts}건`:''));
+      await sb.from('buy_drafts').update({status:'done',vendor,trade_date:date,items:lines.map(l=>({name:l.name,barcode_id:l.barcode_id,lots:l.lots.map(t=>({qty:t.qty,price:t.price,expiry:t.expiry||null}))}))}).eq('id',d.id);
+      curDraft=null;render();toast(`사입 저장 (${r.n}건)`+(r.alerts?` · 변동 ${r.alerts}건`:''));
     }catch(err){$('#msg',right).textContent='⚠ '+err.message;btn.disabled=false;btn.innerHTML='💾 사입 저장 (재고 반영)'}}
 }
 
