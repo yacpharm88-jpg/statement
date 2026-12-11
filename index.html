@@ -119,12 +119,15 @@ async function suggestBarcode(name,price){const clean=cleanName(name);if(!clean)
   let cands=[];
   if(al&&al.length)cands=await loadCands([...new Set(al.map(a=>a.barcode_id))]);
   if(!cands.length){
-    const toks=name.trim().split(/\s+/).filter(Boolean);
-    let {data:prods}=await sb.from('products').select('id,name').ilike('name','%'+(toks.length?toks.join('%'):clean)+'%').limit(25);
-    if((!prods||!prods.length)&&clean.length>=2){const {data:p2}=await sb.from('products').select('id,name').ilike('name','%'+clean.slice(0,Math.min(4,clean.length))+'%').limit(25);prods=p2||[]}
-    const pids=(prods||[]).map(p=>p.id);
+    const toks=name.trim().split(/\s+/).map(s=>cleanName(s)).filter(s=>s.length>=1);
+    let prods=[];
+    if(toks.length){const {data}=await sb.from('products').select('id,name').ilike('name','%'+toks.join('%')+'%').limit(25);prods=data||[]}
+    if(!prods.length){const longest=toks.slice().sort((a,b)=>b.length-a.length)[0]||clean;
+      if(longest.length>=2){const {data}=await sb.from('products').select('id,name').ilike('name','%'+longest+'%').limit(30);prods=data||[]}}
+    if(!prods.length&&clean.length>=2){const {data}=await sb.from('products').select('id,name').ilike('name','%'+clean.slice(0,Math.min(4,clean.length))+'%').limit(25);prods=data||[]}
+    const pids=prods.map(p=>p.id);
     if(pids.length){const {data:bcs}=await sb.from('barcodes').select('id,unit_name,pack_qty,cost_price,product_id').in('product_id',pids);
-      const pm={};(prods||[]).forEach(p=>pm[p.id]=p.name);cands=(bcs||[]).map(b=>({...b,pname:pm[b.product_id]||''}))}
+      const pm={};prods.forEach(p=>pm[p.id]=p.name);cands=(bcs||[]).map(b=>({...b,pname:pm[b.product_id]||''}))}
   }
   if(!cands.length)return {barcode_id:null};
   const kids=clean.includes('키즈');
