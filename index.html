@@ -21,6 +21,7 @@ button.gray{background:var(--card2);border:1px solid var(--line);color:var(--tx)
 .row{display:flex;gap:8px}.row>*{flex:1}.mut{color:var(--mut)}.mini{font-size:12px;color:var(--mut)}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}@media(max-width:860px){.two{grid-template-columns:1fr}}
 .ml{display:grid;grid-template-columns:330px 1fr;gap:12px;align-items:start}
+.ml3{display:grid;grid-template-columns:300px 1fr 360px;gap:12px;align-items:start}
 .vrow{display:flex;align-items:center;gap:10px;padding:11px 12px;border-bottom:1px solid var(--line);cursor:pointer}.vrow:hover{background:var(--card2)}
 .iconbtn{width:auto;flex:0 0 auto;padding:8px 12px;font-size:15px;background:var(--card2);border:1px solid var(--line);color:var(--tx);border-radius:10px;cursor:pointer}
 .bcard{border:1px solid var(--line);border-radius:12px;padding:10px;margin-bottom:10px;background:var(--card2)}
@@ -348,11 +349,13 @@ function pickBarcode(cb){
 /* ---- 품목 ---- */
 async function viewItems(m){
   if(!session){m.appendChild(infoCard('로그인이 필요합니다. <b>설정</b> 탭에서 로그인하세요.'));return}
-  const two=twoPane();const listCard=el('div',{className:'card'});let R=null;
-  if(two){const w=el('div',{className:'ml'});const r=el('div');w.appendChild(listCard);w.appendChild(r);m.appendChild(w);R=r}
+  const wide=window.innerWidth>=1200;const two=twoPane();const listCard=el('div',{className:'card'});let R=null,H=null;
+  if(wide){const w=el('div',{className:'ml3'});R=el('div');H=el('div');w.appendChild(listCard);w.appendChild(R);w.appendChild(H);m.appendChild(w)}
+  else if(two){const w=el('div',{className:'ml'});R=el('div');w.appendChild(listCard);w.appendChild(R);m.appendChild(w)}
   else{if(curPid){productDetail(m,curPid,true);return}m.appendChild(listCard)}
-  function showDetail(){if(!R)return;R.innerHTML='';if(curPid)productDetail(R,curPid,false);else R.innerHTML='<div class="card"><p class="mut">왼쪽에서 상품을 선택하세요.</p></div>'}
-  function pick(id){curPid=id;if(two)showDetail();else render()}
+  function showDetail(){if(R){R.innerHTML='';if(curPid)productDetail(R,curPid,false);else R.innerHTML='<div class="card"><p class="mut">왼쪽에서 상품을 선택하세요.</p></div>'}
+    if(H){H.innerHTML='';if(curPid)buyHistory(H,curPid)}}
+  function pick(id){curPid=id;if(R)showDetail();else render()}
   listCard.innerHTML=`<div style="display:flex;gap:8px;align-items:center"><h2 style="margin:0;flex:1">품목</h2><button class="iconbtn" id="padd">＋상품</button></div>
     <input id="q" placeholder="상품명·바코드 검색" value="${esc(curQ)}" style="margin-top:8px"><div id="plist" style="margin-top:8px"></div>`;
   async function draw(){const box=$('#plist',listCard);box.innerHTML='<p class="mini">불러오는 중...</p>';
@@ -363,7 +366,36 @@ async function viewItems(m){
   let t=null;$('#q',listCard).oninput=e=>{curQ=e.target.value;clearTimeout(t);t=setTimeout(draw,250)};
   $('#padd',listCard).onclick=()=>{const name=prompt('새 상품명');if(!name)return;
     sb.from('products').insert({name:name.trim()}).select().single().then(({data,error})=>{if(error){toast('실패: '+error.message);return}curPid=data.id;toast('상품 추가');render()})};
-  draw();if(two)showDetail()}
+  draw();if(R)showDetail()}
+
+/* ---- 사입 기록 ---- */
+async function buyHistory(parent,pid){
+  parent.innerHTML='<div class="card"><h2>사입 기록</h2><div id="bh"><p class="mini">불러오는 중...</p></div></div>';
+  const {data:bcs}=await sb.from('barcodes').select('id').eq('product_id',pid);
+  const ids=(bcs||[]).map(b=>b.id);const box=$('#bh',parent);
+  if(!ids.length){box.innerHTML='<p class="mini">사입 기록 없음</p>';return}
+  const {data:rows}=await sb.from('buys').select('*').in('barcode_id',ids).order('created_at',{ascending:false}).limit(200);
+  if(!rows||!rows.length){box.innerHTML='<p class="mini">사입 기록 없음</p>';return}
+  box.innerHTML='<div class="mini" style="margin-bottom:6px">행 더블클릭 → 사입 상세</div>';
+  rows.forEach(r=>{const row=el('div',{className:'vrow'});
+    row.innerHTML=`<div style="flex:1"><div>${r.date||''} <b>${esc(r.vendor||'')}</b></div><div class="mini">${esc(r.item_name||'')} · ${r.qty}개 · ${won(r.cost_price)}원</div></div>`;
+    row.ondblclick=()=>batchPopup(r.batch_id);box.appendChild(row)});
+}
+async function batchPopup(batch){
+  if(!batch){toast('기록 없음');return}
+  const {data:rows}=await sb.from('buys').select('*').eq('batch_id',batch).order('created_at');
+  const o=el('div',{className:'ov'});const card=el('div',{className:'card',style:'width:560px;max-width:95vw;max-height:85vh;overflow:auto;margin:0'});
+  const ph=(rows||[]).find(r=>r.photo_path);const head=(rows||[])[0]||{};
+  let html=`<div style="display:flex;align-items:center"><h2 style="flex:1;margin:0">사입 상세</h2><button class="iconbtn" id="x">✕</button></div>
+    <div class="mini">${head.date||''} · <b>${esc(head.vendor||'')}</b></div>`;
+  if(ph)html+=`<img class="photo" data-ph="${esc(ph.photo_path)}" style="margin-top:8px;max-height:46vh;cursor:zoom-in">`;
+  html+=`<table style="margin-top:10px"><thead><tr><th>품목</th><th>수량</th><th>단가</th></tr></thead><tbody>`;
+  (rows||[]).forEach(r=>{html+=`<tr><td style="text-align:left">${esc(r.item_name||'')}</td><td>${r.qty}</td><td>${won(r.cost_price)}</td></tr>`});
+  html+=`</tbody></table>`;
+  card.innerHTML=html;o.appendChild(card);document.body.appendChild(o);
+  o.onclick=e=>{if(e.target===o)o.remove()};$('#x',card).onclick=()=>o.remove();
+  if(ph){signImgs(card);card.querySelector('img').onclick=()=>showPhoto(ph.photo_path)}
+}
 
 async function productDetail(parent,pid,withBack){
   const {p,bcs,lots}=await loadProduct(pid);if(!p){parent.innerHTML='<div class="card"><p class="warnbox">상품을 찾을 수 없습니다.</p></div>';return}
