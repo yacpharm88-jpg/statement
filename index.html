@@ -11,7 +11,7 @@ nav{display:flex;gap:6px;padding:8px 10px;background:#12151b;border-bottom:1px s
 nav button{flex:0 0 auto;background:var(--card);color:var(--tx);border:1px solid var(--line);padding:9px 14px;border-radius:999px;font-size:14px;cursor:pointer;position:relative}
 nav button.on{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
 .badge{background:var(--bad);color:#fff;border-radius:999px;font-size:11px;padding:0 6px;margin-left:5px}
-main{padding:14px;max-width:1200px;margin:0 auto}
+main{padding:14px;max-width:1600px;margin:0 auto}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
 h2{font-size:15px;margin:0 0 10px}label{display:block;font-size:12px;color:var(--mut);margin:10px 0 4px}
 input,select{width:100%;background:var(--card2);border:1px solid var(--line);color:var(--tx);border-radius:10px;padding:10px;font-size:15px;font-family:inherit;min-width:0}
@@ -222,7 +222,7 @@ function viewCapture(m){if(!session){m.appendChild(infoCard('로그인이 필요
 function viewBuy(m){if(!session){m.appendChild(infoCard('로그인이 필요합니다. <b>설정</b> 탭에서 로그인하세요.'));return}
   if(!LS.get('gm_key',''))m.appendChild(infoCard('⚠ <b>설정</b> 탭에서 Gemini 키를 입력해야 OCR이 동작합니다.'));
   const two=twoPane();let L,R=null;
-  if(two){const w=el('div',{className:'two'});L=el('div',{className:'card'});R=el('div');w.appendChild(L);w.appendChild(R);m.appendChild(w);}
+  if(two){const w=el('div',{className:'ml'});L=el('div',{className:'card'});R=el('div');w.appendChild(L);w.appendChild(R);m.appendChild(w);}
   else{if(curDraft){reviewOneInv(m,curDraft,true);return}L=el('div',{className:'card'});m.appendChild(L);}
   function detail(){if(!R)return;R.innerHTML='';if(curDraft)reviewOneInv(R,curDraft,false);else R.innerHTML='<div class="card"><p class="mut">왼쪽에서 장기를 선택하세요.</p></div>'}
   async function fill(force){
@@ -251,7 +251,10 @@ function viewBuy(m){if(!session){m.appendChild(infoCard('로그인이 필요합�
     else als.forEach(a=>{const row=el('div',{className:'vrow'});
       row.innerHTML=`<div style="flex:1"><span class="mini">${esc(a.vendor||'')}</span><div>${esc(a.message)}</div></div><button class="iconbtn" data-ok="${a.id}">확인</button>`;
       row.querySelector('[data-ok]').onclick=()=>sb.from('alerts').update({resolved:true}).eq('id',a.id).then(fill);al.appendChild(row)});
-    $('#refresh',L).onclick=()=>{toast('인식 중...');ocrPump().then(()=>fill(true))};
+    $('#refresh',L).onclick=async()=>{toast('인식 중...');
+      const failed=pend.filter(d=>!d.items||d.items.length===0);
+      if(failed.length)await sb.from('buy_drafts').update({status:'new',items:null,memo:null,vendor:null}).in('id',failed.map(d=>d.id));
+      await ocrPump();fill(true)};
   }
   buySig='';fill(true);if(two)detail();
   buyPoll=setInterval(()=>{ocrPump().then(()=>{if(tab==='사입'&&!curDraft&&L.isConnected)fill()})},4000);ocrPump();
