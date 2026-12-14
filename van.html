@@ -24,11 +24,23 @@ button.btn{background:var(--accent);color:#fff;border:0;border-radius:10px;paddi
 .kv{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px dashed var(--line)}.kv:last-child{border-bottom:0}.kv b{font-size:18px}
 .big{font-size:24px;font-weight:700}
 table{width:100%;border-collapse:collapse;font-size:14px;margin-top:6px}th,td{border-bottom:1px solid var(--line);padding:7px 4px;text-align:right}th{color:var(--mut)}th:first-child,td:first-child{text-align:left}
-.stat{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
-.stat .b{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:12px;text-align:center}
-.stat .b .n{font-size:20px;font-weight:700}.stat .b .l{font-size:12px;color:var(--mut)}
 .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#000;color:#fff;padding:12px 18px;border-radius:10px;z-index:99;opacity:0;transition:.2s}.toast.show{opacity:.95}
 .pos{color:var(--ok)}.neg{color:var(--bad)}
+.seg{display:flex;gap:6px;flex-wrap:wrap}
+.seg button{flex:0 0 auto;background:var(--card2);border:1px solid var(--line);color:var(--tx);border-radius:999px;padding:8px 14px;font-size:14px;cursor:pointer}
+.seg button.on{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.statbig{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:14px;text-align:center;margin-bottom:10px}
+.statbig .n{font-size:26px;font-weight:800;overflow-wrap:anywhere}.statbig .l{font-size:12px;color:var(--mut);margin-top:2px}
+.stat2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.stat2 .b{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:12px;text-align:center}
+.stat2 .b .n{font-size:18px;font-weight:700;overflow-wrap:anywhere}.stat2 .b .l{font-size:12px;color:var(--mut)}
+.logrow{display:flex;align-items:center;gap:8px;padding:11px 4px;border-bottom:1px solid var(--line);cursor:pointer}
+.logrow .t{font-weight:700;font-size:14px;white-space:nowrap}
+.logrow .c{font-size:12px;color:var(--mut);white-space:nowrap;max-width:70px;overflow:hidden;text-overflow:ellipsis}
+.logrow .nm{flex:1;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.logrow .amt{font-weight:700;white-space:nowrap}
+.ov{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:50;display:flex;align-items:flex-end;justify-content:center}
+.ov .sheet{background:var(--card);border:1px solid var(--line);border-radius:16px 16px 0 0;width:100%;max-width:820px;padding:16px;max-height:82vh;overflow:auto}
 </style></head><body>
 <header><b>재고·매출 조회</b><button class="iconbtn" id="refresh" style="margin-left:auto">↻</button><span class="pill" id="who"></span></header>
 <nav id="nav"></nav><main id="main"></main><div class="toast" id="toast"></div>
@@ -46,11 +58,12 @@ const today=()=>new Date().toISOString().slice(0,10);
 function connectSB(){const u=LS.get('sb_url','')||DEF_URL,k=LS.get('sb_key','')||DEF_KEY;sb=supabase.createClient(u,k,{auth:{persistSession:true,autoRefreshToken:true}})}
 async function refreshSession(){if(!sb)return;const {data}=await sb.auth.getSession();session=data.session;$('#who').textContent=session?'●':''}
 
-let tab=LS.get('tab','품목');const TABS=['품목','판매','매출','설정'];
+let tab=LS.get('tab','품목');const TABS=['품목','판매/매출','설정'];
 function buildNav(){const n=$('#nav');n.innerHTML='';TABS.forEach(t=>{const b=el('button',{textContent:t,className:t===tab?'on':''});b.onclick=()=>{tab=t;LS.set('tab',t);curBc=null;render()};n.appendChild(b)})}
-function render(){buildNav();const m=$('#main');m.innerHTML='';if(!sb)connectSB();
+function render(){if(!TABS.includes(tab))tab=(tab==='판매'||tab==='매출')?'판매/매출':'품목';
+  buildNav();const m=$('#main');m.innerHTML='';if(!sb)connectSB();
   if(!session&&tab!=='설정'){m.innerHTML='<div class="card">로그인이 필요합니다. <b>설정</b> 탭에서 로그인하세요.</div>';return}
-  if(tab==='품목')viewItems(m);else if(tab==='판매')viewSales(m);else if(tab==='매출')viewRevenue(m);else viewSettings(m)}
+  if(tab==='품목')viewItems(m);else if(tab==='판매/매출')viewSalesRev(m);else viewSettings(m)}
 
 /* ---- 품목 ---- */
 let curBc=null,curQ='';
@@ -75,8 +88,8 @@ async function itemDetail(m,bc){
   const {data:it}=await sb.from('items').select('*').eq('barcode',bc).single();
   if(!it){c.innerHTML='<p>상품을 찾을 수 없습니다.</p>';return}
   const [ch,mv]=await Promise.all([
-    sb.from('cost_history').select('*').eq('barcode',bc).order('change_date',{ascending:false}).limit(30),
-    sb.from('buy_moves').select('*').eq('barcode',bc).order('move_date',{ascending:false}).limit(30)]);
+    sb.from('cost_history').select('*').eq('barcode',bc).order('at',{ascending:false}).limit(30),
+    sb.from('buy_moves').select('*').eq('barcode',bc).order('at',{ascending:false}).limit(30)]);
   let h=`<div style="display:flex;gap:8px;align-items:center"><button class="iconbtn" id="back">←</button><h2 style="margin:0;flex:1">${esc(it.name||'')}</h2></div>
     ${it.maker?`<div class="mini">${esc(it.maker)}</div>`:''}<div class="mini">${esc(it.barcode)}</div>
     <div class="kv" style="margin-top:8px"><span class="mut">현재고</span><b class="big">${won(it.stock)}</b></div>
@@ -85,52 +98,105 @@ async function itemDetail(m,bc){
     ${it.expiry?`<div class="kv"><span class="mut">유효기간</span><b>${it.expiry}</b></div>`:''}`;
   h+=`<div class="sub">사입가 변경 이력</div>`;
   if((ch.data||[]).length)h+=`<table><thead><tr><th>날짜</th><th>이전</th><th>변경</th></tr></thead><tbody>`+
-    ch.data.map(r=>`<tr><td>${r.change_date}</td><td>${won(r.old_cost)}</td><td><b>${won(r.new_cost)}</b></td></tr>`).join('')+`</tbody></table>`;
+    ch.data.map(r=>`<tr><td>${(r.at||'').slice(0,10)}</td><td>${won(r.old_cost)}</td><td><b>${won(r.new_cost)}</b></td></tr>`).join('')+`</tbody></table>`;
   else h+=`<p class="mini">없음</p>`;
-  h+=`<div class="sub">사입/반품 이력</div>`;
-  if((mv.data||[]).length)h+=`<table><thead><tr><th>날짜</th><th>구분</th><th>수량</th></tr></thead><tbody>`+
-    mv.data.map(r=>`<tr><td>${r.move_date}</td><td>${r.kind==='buy'?'<span class="pos">사입</span>':'<span class="neg">반품</span>'}</td><td>${won(r.qty)}</td></tr>`).join('')+`</tbody></table>`;
+  h+=`<div class="sub">사입 추정</div>`;
+  if((mv.data||[]).length)h+=`<table><thead><tr><th>날짜</th><th>수량</th><th>사입가</th></tr></thead><tbody>`+
+    mv.data.map(r=>`<tr><td>${(r.at||'').slice(0,10)}</td><td><b>${won(r.qty)}</b>개</td><td>${won(r.cost)}원</td></tr>`).join('')+`</tbody></table>`;
   else h+=`<p class="mini">없음</p>`;
   c.innerHTML=h;$('#back',c).onclick=()=>{curBc=null;render()}}
 
-/* ---- 판매(실시간 로그) ---- */
-async function viewSales(m){
+/* ---- 판매/매출 통합 ---- */
+let srPreset='오늘',srQ='',srCF=today(),srCT=today();
+function srRange(){
+  const now=new Date(),DAY=86400000,Z='+09:00';
+  const d0=new Date(now.getFullYear(),now.getMonth(),now.getDate());
+  const f=x=>x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0')+'T00:00:00'+Z;
+  let from,to=new Date(d0.getTime()+DAY);
+  if(srPreset==='이번주'){const wd=(d0.getDay()+6)%7;from=new Date(d0.getTime()-wd*DAY);}
+  else if(srPreset==='이번달'){from=new Date(now.getFullYear(),now.getMonth(),1);}
+  else if(srPreset==='사용자설정'){from=new Date(srCF+'T00:00:00');to=new Date(new Date(srCT+'T00:00:00').getTime()+DAY);}
+  else {from=d0;}
+  return {from:f(from),to:f(to)};
+}
+function cardLabel(r){return r.card_co?(r.card_co+(r.card_type?(' '+r.card_type):'')):'현금';}
+function repName(r,items){const n=(items||[]).length;
+  let base=n?((items[0].name||'')+(n>1?(' 외'+(n-1)):'')):'';
+  if(Number(r.px)>0)return base?('처방 + '+base):'처방';
+  return base||'-';}
+function openSaleDetail(r){
+  const ov=el('div',{className:'ov'});ov.onclick=e=>{if(e.target===ov)ov.remove()};
+  const sh=el('div',{className:'sheet'});sh.innerHTML='<p class="mini">불러오는 중...</p>';ov.appendChild(sh);document.body.appendChild(ov);
+  sb.from('sale_items').select('name,qty,price,barcode').eq('sale_id',r.id).then(({data})=>{
+    const its=data||[];const tm=new Date(r.sold_at).toLocaleString('ko-KR');
+    let h=`<div style="display:flex;align-items:center;gap:8px"><h2 style="flex:1;margin:0">판매 상세</h2><button class="iconbtn" id="x">닫기</button></div>
+      <div class="kv"><span class="mut">시각</span><b>${tm}</b></div>
+      <div class="kv"><span class="mut">결제</span><b>${esc(cardLabel(r))}${r.card_last4?(' *'+esc(r.card_last4)):''}</b></div>
+      <div class="kv"><span class="mut">처방</span><b>${won(r.px)}원</b></div>
+      <div class="kv"><span class="mut">일반</span><b>${won(r.sale)}원</b></div>
+      <div class="kv"><span class="mut">총액</span><b class="big">${won(r.total)}원</b></div>
+      ${r.canceled?'<div class="kv"><span class="mut">상태</span><b class="neg">취소됨</b></div>':''}
+      <div class="sub">품목</div>`;
+    if(its.length)h+=`<table><thead><tr><th>품목</th><th>수량</th><th>단가</th></tr></thead><tbody>`+
+      its.map(x=>`<tr><td>${esc(x.name)}</td><td>${won(x.qty)}</td><td>${won(x.price)}</td></tr>`).join('')+`</tbody></table>`;
+    else h+=`<p class="mini">${Number(r.px)>0?'처방 조제 (품목 없음)':'품목 없음'}</p>`;
+    sh.innerHTML=h;$('#x',sh).onclick=()=>ov.remove();
+  });
+}
+function viewSalesRev(m){
   const c=el('div',{className:'card'});
-  c.innerHTML=`<div style="display:flex;align-items:center;gap:8px"><h2 style="flex:1;margin:0">판매 로그</h2><input type="date" id="d" value="${LS.get('sday',today())}" style="width:auto"></div><div id="list" style="margin-top:8px"></div>`;
+  c.innerHTML=`<input id="sq" placeholder='검색: 품목명 · 카드뒷4자리 · "취소"' value="${esc(srQ)}">
+    <div class="seg" id="seg" style="margin-top:10px">
+      ${['오늘','이번주','이번달','사용자설정'].map(p=>`<button data-p="${p}" class="${p===srPreset?'on':''}">${p}</button>`).join('')}
+    </div>
+    <div id="custom" style="display:${srPreset==='사용자설정'?'block':'none'}">
+      <div class="row"><div><label>시작</label><input type="date" id="cf" value="${srCF}"></div><div><label>끝</label><input type="date" id="ct" value="${srCT}"></div></div>
+    </div>
+    <div id="sum" style="margin-top:12px"></div>
+    <div id="log" style="margin-top:6px"></div>`;
   m.appendChild(c);
-  async function draw(){const d=$('#d',c).value;LS.set('sday',d);const box=$('#list',c);box.innerHTML='<p class="mini">불러오는 중...</p>';
-    const from=d+'T00:00:00+09:00',to=d+'T23:59:59+09:00';
-    const {data}=await sb.from('sales').select('*').gte('sold_at',from).lte('sold_at',to).order('sold_at',{ascending:false}).limit(500);
-    const rows=data||[];if(!rows.length){box.innerHTML='<p class="mini">판매 없음</p>';return}
-    const tot=rows.filter(r=>!r.canceled).reduce((s,r)=>s+(Number(r.total)||0),0);
-    box.innerHTML=`<div class="mini" style="margin-bottom:6px">${rows.length}건 · 합계 ${won(tot)}원</div>`;
-    const ids=rows.map(r=>r.id);const {data:items}=await sb.from('sale_items').select('sale_id,name,qty').in('sale_id',ids);
-    const byT={};(items||[]).forEach(it=>{(byT[it.sale_id]=byT[it.sale_id]||[]).push(it)});
+  const seg=$('#seg',c);
+  seg.querySelectorAll('button').forEach(b=>b.onclick=()=>{srPreset=b.dataset.p;LS.set('srp',srPreset);
+    $('#custom',c).style.display=srPreset==='사용자설정'?'block':'none';
+    seg.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x.dataset.p===srPreset));draw();});
+  $('#cf',c).onchange=e=>{srCF=e.target.value;LS.set('srcf',srCF);draw();};
+  $('#ct',c).onchange=e=>{srCT=e.target.value;LS.set('srct',srCT);draw();};
+  let t=null;$('#sq',c).oninput=e=>{srQ=e.target.value;clearTimeout(t);t=setTimeout(draw,300);};
+  async function draw(){
+    const {from,to}=srRange();const q=(srQ||'').trim();
+    const sum=$('#sum',c),log=$('#log',c);if(!sum||!log)return;
+    sum.innerHTML='';log.innerHTML='<p class="mini">불러오는 중...</p>';
+    try{const {data:rs}=await sb.rpc('rev_summary',{p_from:from,p_to:to});const s=(rs&&rs[0])||{total:0,px:0,sale:0,cnt:0};
+      sum.innerHTML=`<div class="statbig"><div class="n">${won(s.total)}</div><div class="l">매출총액 · ${s.cnt||0}건 (취소 제외)</div></div>
+        <div class="stat2"><div class="b"><div class="n">${won(s.px)}</div><div class="l">처방매출</div></div>
+        <div class="b"><div class="n">${won(s.sale)}</div><div class="l">일반품목</div></div></div>`;
+    }catch(e){sum.innerHTML='<p class="mini">집계 오류</p>';}
+    let rows=[],byS={},prodLine='';
+    if(q==='취소'){
+      const {data}=await sb.from('sales').select('*').eq('canceled',true).gte('sold_at',from).lt('sold_at',to).order('sold_at',{ascending:false}).limit(300);rows=data||[];
+    }else if(/^\d{3,4}$/.test(q)){
+      const {data}=await sb.from('sales').select('*').eq('card_last4',q).gte('sold_at',from).lt('sold_at',to).order('sold_at',{ascending:false}).limit(300);rows=data||[];
+    }else if(q){
+      try{const {data:isold}=await sb.rpc('item_sold',{p_name:q,p_from:from,p_to:to});const si=(isold&&isold[0])||{qty:0,amount:0,cnt:0};
+        prodLine=`<div class="card" style="margin:0 0 10px;background:var(--card2)"><b>"${esc(q)}"</b> · 기간 판매 <b>${won(si.qty)}</b>개 · 금액 ${won(si.amount)}원 · ${si.cnt||0}건</div>`;}catch(e){}
+      const {data}=await sb.from('sale_items').select('qty,price,name,sale_id,sales!inner(id,tid,pc,sold_at,px,sale,total,card_co,card_type,card_last4,canceled)').ilike('name','%'+q+'%').gte('sales.sold_at',from).lt('sales.sold_at',to).order('sold_at',{referencedTable:'sales',ascending:false}).limit(300);
+      (data||[]).forEach(it=>{const s=it.sales;if(!s)return;if(!byS[s.id]){rows.push(s);byS[s.id]=[];}byS[s.id].push({name:it.name,qty:it.qty,price:it.price});});
+    }else{
+      const {data}=await sb.from('sales').select('*').gte('sold_at',from).lt('sold_at',to).order('sold_at',{ascending:false}).limit(300);rows=data||[];
+    }
+    if(rows.length&&!Object.keys(byS).length){
+      const ids=rows.map(r=>r.id);const {data:its}=await sb.from('sale_items').select('sale_id,name,qty,price').in('sale_id',ids);
+      (its||[]).forEach(it=>{(byS[it.sale_id]=byS[it.sale_id]||[]).push(it);});
+    }
+    if(!rows.length){log.innerHTML=prodLine+'<p class="mini">내역 없음</p>';return;}
+    let h=prodLine;
     rows.forEach(r=>{const tm=new Date(r.sold_at).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'});
-      const nm=(byT[r.id]||[]).map(x=>`${x.name}×${won(x.qty)}`).join(', ')||(r.px>0?'처방조제':'');
-      const card=[r.card_co,r.card_type,r.card_last4?('*'+r.card_last4):''].filter(Boolean).join(' ');
-      const row=el('div',{className:'vrow'});row.style.cursor='default';
-      row.innerHTML=`<div style="flex:1"><div><b>${tm}</b> ${won(r.total)}원 ${r.canceled?'<span class="tag" style="color:var(--bad)">취소</span>':''}</div>
-        <div class="mini">${esc(nm)}</div><div class="mini">${esc(card||'현금/기타')}</div></div>`;box.appendChild(row)})}
-  $('#d',c).onchange=draw;draw()}
-
-/* ---- 매출 집계 ---- */
-async function viewRevenue(m){
-  const c=el('div',{className:'card'});
-  c.innerHTML=`<div class="row"><div><label>시작</label><input type="date" id="f" value="${LS.get('rf',today())}"></div><div><label>끝</label><input type="date" id="t" value="${LS.get('rt',today())}"></div></div>
-    <button class="btn" id="go" style="margin-top:10px">집계</button><div id="out" style="margin-top:12px"></div>`;m.appendChild(c);
-  async function go(){const f=$('#f',c).value,t=$('#t',c).value;LS.set('rf',f);LS.set('rt',t);
-    const out=$('#out',c);out.innerHTML='<p class="mini">집계 중...</p>';
-    const {data}=await sb.from('sales').select('px,sale,total,canceled,sold_at').gte('sold_at',f+'T00:00:00+09:00').lte('sold_at',t+'T23:59:59+09:00').limit(100000);
-    const rows=(data||[]).filter(r=>!r.canceled);
-    const px=rows.reduce((s,r)=>s+(Number(r.px)||0),0);
-    const sale=rows.reduce((s,r)=>s+(Number(r.sale)||0),0);
-    const total=rows.reduce((s,r)=>s+(Number(r.total)||0),0);
-    out.innerHTML=`<div class="stat"><div class="b"><div class="n">${won(total)}</div><div class="l">매출총액</div></div>
-      <div class="b"><div class="n">${won(px)}</div><div class="l">처방매출</div></div>
-      <div class="b"><div class="n">${won(sale)}</div><div class="l">일반품목</div></div></div>
-      <div class="mini" style="margin-top:8px">${rows.length}건 (취소 제외) · ${f} ~ ${t}</div>`}
-  $('#go',c).onclick=go;go()}
+      h+=`<div class="logrow" data-id="${r.id}"><span class="t">${tm}</span><span class="c">${esc(cardLabel(r))}</span><span class="nm">${esc(repName(r,byS[r.id]))}${r.canceled?' <span class="tag" style="color:var(--bad)">취소</span>':''}</span><span class="amt">${won(r.total)}</span></div>`;});
+    log.innerHTML=h;
+    log.querySelectorAll('.logrow').forEach(rw=>{const r=rows.find(x=>String(x.id)===rw.dataset.id);rw.onclick=()=>openSaleDetail(r);});
+  }
+  draw();
+}
 
 /* ---- 설정 ---- */
 function viewSettings(m){
