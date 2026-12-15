@@ -60,7 +60,7 @@ const today=()=>new Date().toISOString().slice(0,10);
 function connectSB(){const u=LS.get('sb_url','')||DEF_URL,k=LS.get('sb_key','')||DEF_KEY;sb=supabase.createClient(u,k,{auth:{persistSession:true,autoRefreshToken:true}})}
 async function refreshSession(){if(!sb)return;const {data}=await sb.auth.getSession();session=data.session;$('#who').textContent=session?'●':''}
 async function loadStockTime(){const e=$('#stime');if(!e)return;if(!session){e.textContent='';return}
-  try{const {data}=await sb.from('stock_snaps').select('snap_at').order('snap_at',{ascending:false}).limit(1);
+  try{const {data}=await sb.from('van_stock_snaps').select('snap_at').order('snap_at',{ascending:false}).limit(1);
     const tt=data&&data[0]&&data[0].snap_at;
     e.textContent=tt?('재고 '+new Date(tt).toLocaleString('ko-KR',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})):'';
   }catch(err){e.textContent=''}}
@@ -76,28 +76,28 @@ function render(){if(!TABS.includes(tab))tab=(tab==='판매'||tab==='매출')?'�
 /* ---- 품목 ---- */
 let curBc=null,curQ='';
 async function searchItems(q){q=(q||'').trim();
+  if(!q)return [];
   let r;
-  if(!q)r=await sb.from('items').select('barcode,name,maker,stock').order('name').limit(60);
-  else if(/^\d{4,}$/.test(q))r=await sb.from('items').select('barcode,name,maker,stock').or(`barcode.ilike.%${q}%,name.ilike.%${q}%`).limit(80);
-  else r=await sb.from('items').select('barcode,name,maker,stock').ilike('name','%'+q+'%').order('name').limit(80);
+  if(/^\d{4,}$/.test(q))r=await sb.from('van_items').select('barcode,name,maker,stock').or(`barcode.ilike.%${q}%,name.ilike.%${q}%`).limit(80);
+  else r=await sb.from('van_items').select('barcode,name,maker,stock').ilike('name','%'+q+'%').order('name').limit(80);
   return r.data||[]}
 function viewItems(m){
   if(curBc){itemDetail(m,curBc);return}
   const c=el('div',{className:'card'});
   c.innerHTML=`<input id="q" placeholder="상품명·바코드 검색" value="${esc(curQ)}"><div id="list" style="margin-top:8px"></div>`;m.appendChild(c);
   async function draw(){const box=$('#list');box.innerHTML='<p class="mini">불러오는 중...</p>';
-    const list=await searchItems(curQ);box.innerHTML='';if(!list.length){box.innerHTML='<p class="mini">결과 없음</p>';return}
+    const list=await searchItems(curQ);box.innerHTML='';if(!curQ){box.innerHTML='<p class="mini">상품명이나 바코드를 검색하세요.</p>';return}if(!list.length){box.innerHTML='<p class="mini">결과 없음</p>';return}
     list.forEach(p=>{const row=el('div',{className:'vrow'});
       row.innerHTML=`<div style="flex:1">${esc(p.name)}${p.maker?` <span class="tag">${esc(p.maker)}</span>`:''}</div><div>재고 <b>${won(p.stock)}</b></div>`;
       row.onclick=()=>{curBc=p.barcode;render()};box.appendChild(row)})}
   let t=null;$('#q').oninput=e=>{curQ=e.target.value;clearTimeout(t);t=setTimeout(draw,250)};draw()}
 async function itemDetail(m,bc){
   const c=el('div',{className:'card'});c.innerHTML='<p class="mini">불러오는 중...</p>';m.appendChild(c);
-  const {data:it}=await sb.from('items').select('*').eq('barcode',bc).single();
+  const {data:it}=await sb.from('van_items').select('*').eq('barcode',bc).single();
   if(!it){c.innerHTML='<p>상품을 찾을 수 없습니다.</p>';return}
   const [ch,mv]=await Promise.all([
-    sb.from('cost_history').select('*').eq('barcode',bc).order('at',{ascending:false}).limit(30),
-    sb.from('buy_moves').select('*').eq('barcode',bc).order('at',{ascending:false}).limit(30)]);
+    sb.from('van_cost_history').select('*').eq('barcode',bc).order('at',{ascending:false}).limit(30),
+    sb.from('van_buy_moves').select('*').eq('barcode',bc).order('at',{ascending:false}).limit(30)]);
   let h=`<div style="display:flex;gap:8px;align-items:center"><button class="iconbtn" id="back">←</button><h2 style="margin:0;flex:1">${esc(it.name||'')}</h2></div>
     ${it.maker?`<div class="mini">${esc(it.maker)}</div>`:''}<div class="mini">${esc(it.barcode)}</div>
     <div class="kv" style="margin-top:8px"><span class="mut">현재고</span><b class="big">${won(it.stock)}</b></div>
@@ -135,7 +135,7 @@ function repName(r,items){const n=(items||[]).length;
 function openSaleDetail(r){
   const ov=el('div',{className:'ov'});ov.onclick=e=>{if(e.target===ov)ov.remove()};
   const sh=el('div',{className:'sheet'});sh.innerHTML='<p class="mini">불러오는 중...</p>';ov.appendChild(sh);document.body.appendChild(ov);
-  sb.from('sale_items').select('name,qty,price,barcode').eq('sale_id',r.id).then(({data})=>{
+  sb.from('van_sale_items').select('name,qty,price,barcode').eq('sale_id',r.id).then(({data})=>{
     const its=data||[];const tm=new Date(r.sold_at).toLocaleString('ko-KR');
     let h=`<div style="display:flex;align-items:center;gap:8px"><h2 style="flex:1;margin:0">판매 상세</h2><button class="iconbtn" id="x">닫기</button></div>
       <div class="kv"><span class="mut">시각</span><b>${tm}</b></div>
@@ -181,19 +181,19 @@ function viewSalesRev(m){
     }catch(e){sum.innerHTML='<p class="mini">집계 오류</p>';}
     let rows=[],byS={},prodLine='';
     if(q==='취소'){
-      const {data}=await sb.from('sales').select('*').eq('canceled',true).gte('sold_at',from).lt('sold_at',to).order('sold_at',{ascending:false}).limit(300);rows=data||[];
+      const {data}=await sb.from('van_sales').select('*').eq('canceled',true).gte('sold_at',from).lt('sold_at',to).order('sold_at',{ascending:false}).limit(300);rows=data||[];
     }else if(/^\d{3,4}$/.test(q)){
-      const {data}=await sb.from('sales').select('*').eq('card_last4',q).gte('sold_at',from).lt('sold_at',to).order('sold_at',{ascending:false}).limit(300);rows=data||[];
+      const {data}=await sb.from('van_sales').select('*').eq('card_last4',q).gte('sold_at',from).lt('sold_at',to).order('sold_at',{ascending:false}).limit(300);rows=data||[];
     }else if(q){
       try{const {data:isold}=await sb.rpc('item_sold',{p_name:q,p_from:from,p_to:to});const si=(isold&&isold[0])||{qty:0,amount:0,cnt:0};
         prodLine=`<div class="card" style="margin:0 0 10px;background:var(--card2)"><b>"${esc(q)}"</b> · 기간 판매 <b>${won(si.qty)}</b>개 · 금액 ${won(si.amount)}원 · ${si.cnt||0}건</div>`;}catch(e){}
-      const {data}=await sb.from('sale_items').select('qty,price,name,sale_id,sales!inner(id,tid,pc,sold_at,px,sale,total,card_co,card_type,card_last4,canceled)').ilike('name','%'+q+'%').gte('sales.sold_at',from).lt('sales.sold_at',to).order('sold_at',{referencedTable:'sales',ascending:false}).limit(300);
+      const {data}=await sb.from('van_sale_items').select('qty,price,name,sale_id,van_sales!inner(id,tid,pc,sold_at,px,sale,total,card_co,card_type,card_last4,canceled)').ilike('name','%'+q+'%').gte('sales.sold_at',from).lt('sales.sold_at',to).order('sold_at',{referencedTable:'van_sales',ascending:false}).limit(300);
       (data||[]).forEach(it=>{const s=it.sales;if(!s)return;if(!byS[s.id]){rows.push(s);byS[s.id]=[];}byS[s.id].push({name:it.name,qty:it.qty,price:it.price});});
     }else{
-      const {data}=await sb.from('sales').select('*').gte('sold_at',from).lt('sold_at',to).order('sold_at',{ascending:false}).limit(300);rows=data||[];
+      const {data}=await sb.from('van_sales').select('*').gte('sold_at',from).lt('sold_at',to).order('sold_at',{ascending:false}).limit(300);rows=data||[];
     }
     if(rows.length&&!Object.keys(byS).length){
-      const ids=rows.map(r=>r.id);const {data:its}=await sb.from('sale_items').select('sale_id,name,qty,price').in('sale_id',ids);
+      const ids=rows.map(r=>r.id);const {data:its}=await sb.from('van_sale_items').select('sale_id,name,qty,price').in('sale_id',ids);
       (its||[]).forEach(it=>{(byS[it.sale_id]=byS[it.sale_id]||[]).push(it);});
     }
     if(!rows.length){log.innerHTML=prodLine+'<p class="mini">내역 없음</p>';return;}
