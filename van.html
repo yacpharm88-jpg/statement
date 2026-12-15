@@ -161,16 +161,19 @@ async function groupDetail(m,grp){
   /* 구성 바코드별 원재고 */
   h+=`<div class="sub">구성 바코드</div><table><thead><tr><th>단위</th><th>상품명</th><th>원재고</th></tr></thead><tbody>`+
     ms.slice().sort((a,b)=>b.unit-a.unit).map(x=>`<tr><td>${x.unit}개${x.rep?' <span class="tag">대표</span>':''}</td><td>${esc(nameByBc[x.barcode]||'')}</td><td>${won(stockByBc[x.barcode]||0)}</td></tr>`).join('')+`</tbody></table>`;
-  h+=costHistHtml(ch.data,mv.data);
+  h+=costHistHtml(ch.data,mv.data,grp);
   c.innerHTML=h;$('#back',c).onclick=()=>{curGrp=null;render()}}
 
-function costHistHtml(ch,mv){let h=`<div class="sub">사입가 변경 이력</div>`;
+function costHistHtml(ch,mv,grp){let h=`<div class="sub">사입가 변경 이력</div>`;
   if((ch||[]).length)h+=`<table><thead><tr><th>날짜</th><th>이전</th><th>변경</th></tr></thead><tbody>`+
     ch.map(r=>`<tr><td>${(r.at||'').slice(0,10)}</td><td>${won(r.old_cost)}</td><td><b>${won(r.new_cost)}</b></td></tr>`).join('')+`</tbody></table>`;
   else h+=`<p class="mini">없음</p>`;
   h+=`<div class="sub">사입 추정</div>`;
   if((mv||[]).length)h+=`<table><thead><tr><th>날짜</th><th>수량</th><th>사입가</th></tr></thead><tbody>`+
-    mv.map(r=>`<tr><td>${(r.at||'').slice(0,10)}</td><td><b>${won(r.qty)}</b>개</td><td>${won(r.cost)}원</td></tr>`).join('')+`</tbody></table>`;
+    mv.map(r=>{let q;if(grp){const dd=decompose(r.qty,levelsOf(grp)).filter(d=>d.count>0);
+        q=dd.length?dd.map(d=>`${d.unit}개 <b>${won(d.count)}</b>`).join(' · '):`<b>0</b>`;}
+      else q=`<b>${won(r.qty)}</b>개`;
+      return `<tr><td>${(r.at||'').slice(0,10)}</td><td>${q}</td><td>${won(r.cost)}원</td></tr>`}).join('')+`</tbody></table>`;
   else h+=`<p class="mini">없음</p>`;return h}
 
 /* ---- 판매/매출 통합 ---- */
