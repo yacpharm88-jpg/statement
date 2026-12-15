@@ -74,23 +74,58 @@ function render(){if(!TABS.includes(tab))tab=(tab==='판매'||tab==='매출')?'�
   if(tab==='품목')viewItems(m);else if(tab==='판매/매출')viewSalesRev(m);else viewSettings(m)}
 
 /* ---- 품목 ---- */
-let curBc=null,curQ='';
+let curBc=null,curGrp=null,curQ='';
+/* BOM 로드 (바코드→그룹, 그룹→멤버) */
+let bomByBc={},bomByGrp={},bomLoaded=false;
+async function loadBom(){if(bomLoaded)return;
+  const {data}=await sb.from('van_bom').select('barcode,grp,unit_qty,is_rep');
+  bomByBc={};bomByGrp={};
+  (data||[]).forEach(b=>{const u=Number(b.unit_qty)||1;
+    bomByBc[b.barcode]={grp:b.grp,unit:u,rep:!!b.is_rep};
+    (bomByGrp[b.grp]=bomByGrp[b.grp]||[]).push({barcode:b.barcode,unit:u,rep:!!b.is_rep})});
+  bomLoaded=true}
+/* 총낱개 → 레벨별 분해 (대표부터 아래로, 대표보다 큰 단위는 숨김) */
+function levelsOf(grp){const ms=bomByGrp[grp]||[];const rep=ms.find(x=>x.rep)||ms.reduce((a,b)=>b.unit>a.unit?b:a,ms[0]||{unit:1});
+  return [...new Set(ms.filter(x=>x.unit<=rep.unit).map(x=>x.unit))].sort((a,b)=>b-a)}
+function decompose(total,units){let rem=Math.max(0,Math.round(total)),out=[];
+  units.forEach(u=>{const c=Math.floor(rem/u);out.push({unit:u,count:c});rem-=c*u});
+  if(rem>0&&out.length)out[out.length-1].rem=rem;return out}
+function grpTotal(grp,stockByBc){let t=0;(bomByGrp[grp]||[]).forEach(x=>t+=(Number(stockByBc[x.barcode])||0)*x.unit);return t}
+function stockHtml(grp,stockByBc){const dec=decompose(grpTotal(grp,stockByBc),levelsOf(grp));
+  if(dec.length===1&&dec[0].unit===1)return `재고 <b>${won(dec[0].count)}</b>`;
+  return dec.map(d=>`${d.unit}개 <b>${won(d.count)}</b>${d.rem?`<span class="mini">(+${d.rem})</span>`:''}`).join(' · ')}
+
 async function searchItems(q){q=(q||'').trim();
   if(!q)return [];
   let r;
-  if(/^\d{4,}$/.test(q))r=await sb.from('van_items').select('barcode,name,maker,stock').or(`barcode.ilike.%${q}%,name.ilike.%${q}%`).limit(80);
-  else r=await sb.from('van_items').select('barcode,name,maker,stock').ilike('name','%'+q+'%').order('name').limit(80);
+  if(/^\d{4,}$/.test(q))r=await sb.from('van_items').select('barcode,name,maker,stock').or(`barcode.ilike.%${q}%,name.ilike.%${q}%`).limit(120);
+  else r=await sb.from('van_items').select('barcode,name,maker,stock').ilike('name','%'+q+'%').order('name').limit(120);
   return r.data||[]}
 function viewItems(m){
+  if(curGrp){groupDetail(m,curGrp);return}
   if(curBc){itemDetail(m,curBc);return}
   const c=el('div',{className:'card'});
   c.innerHTML=`<input id="q" placeholder="상품명·바코드 검색" value="${esc(curQ)}"><div id="list" style="margin-top:8px"></div>`;m.appendChild(c);
   async function draw(){const box=$('#list');box.innerHTML='<p class="mini">불러오는 중...</p>';
-    const list=await searchItems(curQ);box.innerHTML='';if(!curQ){box.innerHTML='<p class="mini">상품명이나 바코드를 검색하세요.</p>';return}if(!list.length){box.innerHTML='<p class="mini">결과 없음</p>';return}
-    list.forEach(p=>{const row=el('div',{className:'vrow'});
+    await loadBom();const list=await searchItems(curQ);box.innerHTML='';
+    if(!curQ){box.innerHTML='<p class="mini">상품명이나 바코드를 검색하세요.</p>';return}
+    if(!list.length){box.innerHTML='<p class="mini">결과 없음</p>';return}
+    /* 그룹/비그룹 분리 */
+    const grps=new Set(),ungrouped=[];
+    list.forEach(p=>{const b=bomByBc[p.barcode];if(b)grps.add(b.grp);else ungrouped.push(p)});
+    let stockByBc={},nameByBc={};
+    if(grps.size){const bcs=[];grps.forEach(g=>(bomByGrp[g]||[]).forEach(mm=>bcs.push(mm.barcode)));
+      const {data}=await sb.from('van_items').select('barcode,name,maker,stock').in('barcode',bcs);
+      (data||[]).forEach(it=>{stockByBc[it.barcode]=it.stock;nameByBc[it.barcode]=it.name})}
+    grps.forEach(g=>{const ms=bomByGrp[g]||[];const rep=ms.find(x=>x.rep)||ms[0];
+      const title=nameByBc[rep.barcode]||g;const row=el('div',{className:'vrow'});
+      row.innerHTML=`<div style="flex:1">${esc(title)} <span class="tag">묶음</span></div><div>${stockHtml(g,stockByBc)}</div>`;
+      row.onclick=()=>{curGrp=g;curBc=null;render()};box.appendChild(row)});
+    ungrouped.forEach(p=>{const row=el('div',{className:'vrow'});
       row.innerHTML=`<div style="flex:1">${esc(p.name)}${p.maker?` <span class="tag">${esc(p.maker)}</span>`:''}</div><div>재고 <b>${won(p.stock)}</b></div>`;
-      row.onclick=()=>{curBc=p.barcode;render()};box.appendChild(row)})}
+      row.onclick=()=>{curBc=p.barcode;curGrp=null;render()};box.appendChild(row)})}
   let t=null;$('#q').oninput=e=>{curQ=e.target.value;clearTimeout(t);t=setTimeout(draw,250)};draw()}
+
 async function itemDetail(m,bc){
   const c=el('div',{className:'card'});c.innerHTML='<p class="mini">불러오는 중...</p>';m.appendChild(c);
   const {data:it}=await sb.from('van_items').select('*').eq('barcode',bc).single();
@@ -104,15 +139,39 @@ async function itemDetail(m,bc){
     <div class="kv"><span class="mut">판매가</span><b>${won(it.sale_price)}원</b></div>
     <div class="kv"><span class="mut">사입가</span><b>${won(it.cost_price)}원</b></div>
     ${it.expiry?`<div class="kv"><span class="mut">유효기간</span><b>${it.expiry}</b></div>`:''}`;
-  h+=`<div class="sub">사입가 변경 이력</div>`;
-  if((ch.data||[]).length)h+=`<table><thead><tr><th>날짜</th><th>이전</th><th>변경</th></tr></thead><tbody>`+
-    ch.data.map(r=>`<tr><td>${(r.at||'').slice(0,10)}</td><td>${won(r.old_cost)}</td><td><b>${won(r.new_cost)}</b></td></tr>`).join('')+`</tbody></table>`;
+  h+=costHistHtml(ch.data,mv.data);
+  c.innerHTML=h;$('#back',c).onclick=()=>{curBc=null;render()}}
+
+async function groupDetail(m,grp){
+  const c=el('div',{className:'card'});c.innerHTML='<p class="mini">불러오는 중...</p>';m.appendChild(c);
+  await loadBom();const ms=bomByGrp[grp]||[];const bcs=ms.map(x=>x.barcode);
+  const [{data:its},ch,mv]=await Promise.all([
+    sb.from('van_items').select('*').in('barcode',bcs),
+    sb.from('van_cost_history').select('*').in('barcode',bcs).order('at',{ascending:false}).limit(40),
+    sb.from('van_buy_moves').select('*').in('barcode',bcs).order('at',{ascending:false}).limit(40)]);
+  const stockByBc={},nameByBc={},byBc={};
+  (its||[]).forEach(it=>{stockByBc[it.barcode]=it.stock;nameByBc[it.barcode]=it.name;byBc[it.barcode]=it});
+  const rep=ms.find(x=>x.rep)||ms[0];const title=nameByBc[rep.barcode]||grp;
+  const dec=decompose(grpTotal(grp,stockByBc),levelsOf(grp));
+  const plain=(dec.length===1&&dec[0].unit===1);
+  let h=`<div style="display:flex;gap:8px;align-items:center"><button class="iconbtn" id="back">←</button><h2 style="margin:0;flex:1">${esc(title)} <span class="tag">묶음</span></h2></div>`;
+  if(plain){h+=`<div class="kv" style="margin-top:8px"><span class="mut">현재고</span><b class="big">${won(dec[0].count)}</b></div>`;}
+  else{h+=`<div class="sub">현재고 (실물 기준)</div><table><tbody>`+
+    dec.map(d=>`<tr><td>${d.unit}개짜리</td><td style="text-align:right"><b class="big">${won(d.count)}</b>개${d.rem?` <span class="mini">(+${d.rem}낱개)</span>`:''}</td></tr>`).join('')+`</tbody></table>`;}
+  /* 구성 바코드별 원재고 */
+  h+=`<div class="sub">구성 바코드</div><table><thead><tr><th>단위</th><th>상품명</th><th>원재고</th></tr></thead><tbody>`+
+    ms.slice().sort((a,b)=>b.unit-a.unit).map(x=>`<tr><td>${x.unit}개${x.rep?' <span class="tag">대표</span>':''}</td><td>${esc(nameByBc[x.barcode]||'')}</td><td>${won(stockByBc[x.barcode]||0)}</td></tr>`).join('')+`</tbody></table>`;
+  h+=costHistHtml(ch.data,mv.data);
+  c.innerHTML=h;$('#back',c).onclick=()=>{curGrp=null;render()}}
+
+function costHistHtml(ch,mv){let h=`<div class="sub">사입가 변경 이력</div>`;
+  if((ch||[]).length)h+=`<table><thead><tr><th>날짜</th><th>이전</th><th>변경</th></tr></thead><tbody>`+
+    ch.map(r=>`<tr><td>${(r.at||'').slice(0,10)}</td><td>${won(r.old_cost)}</td><td><b>${won(r.new_cost)}</b></td></tr>`).join('')+`</tbody></table>`;
   else h+=`<p class="mini">없음</p>`;
   h+=`<div class="sub">사입 추정</div>`;
-  if((mv.data||[]).length)h+=`<table><thead><tr><th>날짜</th><th>수량</th><th>사입가</th></tr></thead><tbody>`+
-    mv.data.map(r=>`<tr><td>${(r.at||'').slice(0,10)}</td><td><b>${won(r.qty)}</b>개</td><td>${won(r.cost)}원</td></tr>`).join('')+`</tbody></table>`;
-  else h+=`<p class="mini">없음</p>`;
-  c.innerHTML=h;$('#back',c).onclick=()=>{curBc=null;render()}}
+  if((mv||[]).length)h+=`<table><thead><tr><th>날짜</th><th>수량</th><th>사입가</th></tr></thead><tbody>`+
+    mv.map(r=>`<tr><td>${(r.at||'').slice(0,10)}</td><td><b>${won(r.qty)}</b>개</td><td>${won(r.cost)}원</td></tr>`).join('')+`</tbody></table>`;
+  else h+=`<p class="mini">없음</p>`;return h}
 
 /* ---- 판매/매출 통합 ---- */
 let srPreset='오늘',srQ='',srCF=today(),srCT=today();
@@ -211,7 +270,7 @@ function viewSettings(m){
   const c=el('div',{className:'card'});
   c.innerHTML=`<h2>로그인</h2><p class="mini" id="st">${session?('✅ '+session.user.email):'미로그인'}</p>
     ${session?'<button class="btn" id="out" style="background:var(--card2);border:1px solid var(--line)">로그아웃</button>':`<label>이메일</label><input id="ae"><label>비밀번호</label><input id="ap" type="password"><button class="btn" id="in" style="margin-top:10px">로그인</button>`}
-    <p class="mini" style="margin-top:12px">서버: ${esc((LS.get('sb_url','')||DEF_URL).replace('https://',''))} · v3</p>`;m.appendChild(c);
+    <p class="mini" style="margin-top:12px">서버: ${esc((LS.get('sb_url','')||DEF_URL).replace('https://',''))} · v4 (BOM)</p>`;m.appendChild(c);
   if($('#in'))$('#in').onclick=async()=>{const {error}=await sb.auth.signInWithPassword({email:$('#ae').value.trim(),password:$('#ap').value});
     if(error){$('#st').textContent='로그인 실패: '+error.message;return}await refreshSession();render();toast('로그인됨')};
   if($('#out'))$('#out').onclick=async()=>{await sb.auth.signOut();session=null;render();toast('로그아웃')}}
