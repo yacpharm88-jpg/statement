@@ -120,7 +120,11 @@ function viewItems(m){
     grps.forEach(g=>{const ms=bomByGrp[g]||[];const rep=ms.find(x=>x.rep)||ms[0];
       const title=nameByBc[rep.barcode]||g;const row=el('div',{className:'vrow'});
       row.innerHTML=`<div style="flex:1">${esc(title)} <span class="tag">묶음</span></div><div>${stockHtml(g,stockByBc)}</div>`;
-      row.onclick=()=>{curGrp=g;curBc=null;render()};box.appendChild(row)});
+      row.onclick=()=>{curGrp=g;curBc=null;render()};box.appendChild(row);
+      /* 하위 품목(구성 바코드)도 개별 선택 가능하게 표시 */
+      ms.slice().sort((a,b)=>b.unit-a.unit).forEach(mm=>{const r2=el('div',{className:'vrow'});
+        r2.innerHTML=`<div style="flex:1;padding-left:16px" class="mut">↳ ${esc(nameByBc[mm.barcode]||'')} <span class="tag">${mm.unit}개</span></div><div class="mut">재고 ${won(stockByBc[mm.barcode]||0)}</div>`;
+        r2.onclick=()=>{curBc=mm.barcode;curGrp=null;render()};box.appendChild(r2)})});
     ungrouped.forEach(p=>{const row=el('div',{className:'vrow'});
       row.innerHTML=`<div style="flex:1">${esc(p.name)}${p.maker?` <span class="tag">${esc(p.maker)}</span>`:''}</div><div>재고 <b>${won(p.stock)}</b></div>`;
       row.onclick=()=>{curBc=p.barcode;curGrp=null;render()};box.appendChild(row)})}
@@ -159,8 +163,9 @@ async function groupDetail(m,grp){
   else{h+=`<div class="sub">현재고 (실물 기준)</div><table><tbody>`+
     dec.map(d=>`<tr><td>${d.unit}개짜리</td><td style="text-align:right"><b class="big">${won(d.count)}</b>개${d.rem?` <span class="mini">(+${d.rem}낱개)</span>`:''}</td></tr>`).join('')+`</tbody></table>`;}
   /* 구성 바코드별 원재고 */
-  h+=`<div class="sub">구성 바코드</div><table><thead><tr><th>단위</th><th>상품명</th><th>원재고</th></tr></thead><tbody>`+
-    ms.slice().sort((a,b)=>b.unit-a.unit).map(x=>`<tr><td>${x.unit}개${x.rep?' <span class="tag">대표</span>':''}</td><td>${esc(nameByBc[x.barcode]||'')}</td><td>${won(stockByBc[x.barcode]||0)}</td></tr>`).join('')+`</tbody></table>`;
+  h+=`<div class="sub">구성 바코드</div><table><thead><tr><th>단위</th><th>상품명</th><th>판매가</th><th>사입가</th><th>원재고</th></tr></thead><tbody>`+
+    ms.slice().sort((a,b)=>b.unit-a.unit).map(x=>{const vi=byBc[x.barcode]||{};
+      return `<tr><td>${x.unit}개${x.rep?' <span class="tag">대표</span>':''}</td><td>${esc(nameByBc[x.barcode]||'')}</td><td>${won(vi.sale_price)}</td><td>${won(vi.cost_price)}</td><td>${won(stockByBc[x.barcode]||0)}</td></tr>`}).join('')+`</tbody></table>`;
   h+=costHistHtml(ch.data,mv.data,grp);
   c.innerHTML=h;$('#back',c).onclick=()=>{curGrp=null;render()}}
 
@@ -273,7 +278,7 @@ function viewSettings(m){
   const c=el('div',{className:'card'});
   c.innerHTML=`<h2>로그인</h2><p class="mini" id="st">${session?('✅ '+session.user.email):'미로그인'}</p>
     ${session?'<button class="btn" id="out" style="background:var(--card2);border:1px solid var(--line)">로그아웃</button>':`<label>이메일</label><input id="ae"><label>비밀번호</label><input id="ap" type="password"><button class="btn" id="in" style="margin-top:10px">로그인</button>`}
-    <p class="mini" style="margin-top:12px">서버: ${esc((LS.get('sb_url','')||DEF_URL).replace('https://',''))} · v4 (BOM)</p>`;m.appendChild(c);
+    <p class="mini" style="margin-top:12px">서버: ${esc((LS.get('sb_url','')||DEF_URL).replace('https://',''))} · v5 (BOM)</p>`;m.appendChild(c);
   if($('#in'))$('#in').onclick=async()=>{const {error}=await sb.auth.signInWithPassword({email:$('#ae').value.trim(),password:$('#ap').value});
     if(error){$('#st').textContent='로그인 실패: '+error.message;return}await refreshSession();render();toast('로그인됨')};
   if($('#out'))$('#out').onclick=async()=>{await sb.auth.signOut();session=null;render();toast('로그아웃')}}
