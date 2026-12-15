@@ -169,9 +169,16 @@ async function groupDetail(m,grp){
   h+=costHistHtml(ch.data,mv.data,grp);
   c.innerHTML=h;$('#back',c).onclick=()=>{curGrp=null;render()}}
 
-function costHistHtml(ch,mv,grp){let h=`<div class="sub">사입가 변경 이력</div>`;
-  if((ch||[]).length)h+=`<table><thead><tr><th>날짜</th><th>이전</th><th>변경</th></tr></thead><tbody>`+
-    ch.map(r=>`<tr><td>${(r.at||'').slice(0,10)}</td><td>${won(r.old_cost)}</td><td><b>${won(r.new_cost)}</b></td></tr>`).join('')+`</tbody></table>`;
+function costHistHtml(ch,mv,grp){let h=`<div class="sub">가격 변경 이력</div>`;
+  /* 같은 품목·같은 날짜의 사입가/판매가 변경을 1줄로 합침 */
+  const pr={};
+  (ch||[]).forEach(r=>{const d=(r.at||'').slice(0,10);const k=(r.barcode||'')+'|'+d;
+    const o=pr[k]||(pr[k]={d,name:r.name});
+    if(r.new_cost!=null){if(o.nc===undefined)o.nc=r.new_cost;o.oc=r.old_cost;}
+    if(r.new_sale!=null){if(o.ns===undefined)o.ns=r.new_sale;o.os=r.old_sale;}});
+  const pl=Object.values(pr).sort((a,b)=>b.d.localeCompare(a.d));
+  if(pl.length)h+=`<table><thead><tr><th>날짜</th>${grp?'<th>품목</th>':''}<th>사입가</th><th>판매가</th></tr></thead><tbody>`+
+    pl.map(o=>`<tr><td>${o.d}</td>${grp?`<td>${esc(o.name||'')}</td>`:''}<td>${o.nc!==undefined?`${won(o.oc)}→<b>${won(o.nc)}</b>`:'-'}</td><td>${o.ns!==undefined?`${won(o.os)}→<b>${won(o.ns)}</b>`:'-'}</td></tr>`).join('')+`</tbody></table>`;
   else h+=`<p class="mini">없음</p>`;
   h+=`<div class="sub">사입 추정</div>`;
   if((mv||[]).length)h+=`<table><thead><tr><th>날짜</th><th>수량</th><th>사입가</th></tr></thead><tbody>`+
@@ -278,7 +285,7 @@ function viewSettings(m){
   const c=el('div',{className:'card'});
   c.innerHTML=`<h2>로그인</h2><p class="mini" id="st">${session?('✅ '+session.user.email):'미로그인'}</p>
     ${session?'<button class="btn" id="out" style="background:var(--card2);border:1px solid var(--line)">로그아웃</button>':`<label>이메일</label><input id="ae"><label>비밀번호</label><input id="ap" type="password"><button class="btn" id="in" style="margin-top:10px">로그인</button>`}
-    <p class="mini" style="margin-top:12px">서버: ${esc((LS.get('sb_url','')||DEF_URL).replace('https://',''))} · v5 (BOM)</p>`;m.appendChild(c);
+    <p class="mini" style="margin-top:12px">서버: ${esc((LS.get('sb_url','')||DEF_URL).replace('https://',''))} · v6 (BOM)</p>`;m.appendChild(c);
   if($('#in'))$('#in').onclick=async()=>{const {error}=await sb.auth.signInWithPassword({email:$('#ae').value.trim(),password:$('#ap').value});
     if(error){$('#st').textContent='로그인 실패: '+error.message;return}await refreshSession();render();toast('로그인됨')};
   if($('#out'))$('#out').onclick=async()=>{await sb.auth.signOut();session=null;render();toast('로그아웃')}}
