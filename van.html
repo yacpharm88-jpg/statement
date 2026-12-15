@@ -44,7 +44,7 @@ table{width:100%;border-collapse:collapse;font-size:14px;margin-top:6px}th,td{bo
 .ov{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:50;display:flex;align-items:flex-end;justify-content:center}
 .ov .sheet{background:var(--card);border:1px solid var(--line);border-radius:16px 16px 0 0;width:100%;max-width:820px;padding:16px;max-height:82vh;overflow:auto}
 </style></head><body>
-<header><b>재고·매출 조회</b><button class="iconbtn" id="refresh" style="margin-left:auto">↻</button><span class="pill" id="who"></span></header>
+<header><b>재고·매출 조회</b><span class="pill" id="stime" style="margin-left:auto;margin-right:6px"></span><button class="iconbtn" id="refresh">↻</button><span class="pill" id="who" style="margin-left:6px"></span></header>
 <nav id="nav"></nav><main id="main"></main><div class="toast" id="toast"></div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script>
@@ -59,12 +59,18 @@ function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('show');cl
 const today=()=>new Date().toISOString().slice(0,10);
 function connectSB(){const u=LS.get('sb_url','')||DEF_URL,k=LS.get('sb_key','')||DEF_KEY;sb=supabase.createClient(u,k,{auth:{persistSession:true,autoRefreshToken:true}})}
 async function refreshSession(){if(!sb)return;const {data}=await sb.auth.getSession();session=data.session;$('#who').textContent=session?'●':''}
+async function loadStockTime(){const e=$('#stime');if(!e)return;if(!session){e.textContent='';return}
+  try{const {data}=await sb.from('stock_snaps').select('snap_at').order('snap_at',{ascending:false}).limit(1);
+    const tt=data&&data[0]&&data[0].snap_at;
+    e.textContent=tt?('재고 '+new Date(tt).toLocaleString('ko-KR',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})):'';
+  }catch(err){e.textContent=''}}
 
 let tab=LS.get('tab','품목');const TABS=['품목','판매/매출','설정'];
 function buildNav(){const n=$('#nav');n.innerHTML='';TABS.forEach(t=>{const b=el('button',{textContent:t,className:t===tab?'on':''});b.onclick=()=>{tab=t;LS.set('tab',t);curBc=null;render()};n.appendChild(b)})}
 function render(){if(!TABS.includes(tab))tab=(tab==='판매'||tab==='매출')?'판매/매출':'품목';
   buildNav();const m=$('#main');m.innerHTML='';if(!sb)connectSB();
   if(!session&&tab!=='설정'){m.innerHTML='<div class="card">로그인이 필요합니다. <b>설정</b> 탭에서 로그인하세요.</div>';return}
+  if(session)loadStockTime();
   if(tab==='품목')viewItems(m);else if(tab==='판매/매출')viewSalesRev(m);else viewSettings(m)}
 
 /* ---- 품목 ---- */
