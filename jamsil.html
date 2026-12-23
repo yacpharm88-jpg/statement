@@ -60,7 +60,7 @@ table.sum td,table.sum th{padding:8px 4px;font-size:14px}table.sum tr.sumtot td{
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script>
 /* ===== 잠실 재고관리 앱 v20 (역할: 관리자 / 매니저) ===== */
-const APP_VER='v21 (인식 다시 시도, 오류 내용 표시)';
+const APP_VER='v22 (인식 혼잡 시 자동 재시도)';
 const isTouch=('ontouchstart' in window)||navigator.maxTouchPoints>0;
 const LS={get:(k,d)=>{try{return JSON.parse(localStorage.getItem('inv_'+k))??d}catch(e){return d}},set:(k,v)=>{try{localStorage.setItem('inv_'+k,JSON.stringify(v))}catch(e){}}};
 const DEF_URL='https://pmomcwgtvcwqgdcgtvsh.supabase.co';
@@ -171,9 +171,9 @@ async function runOcr(id){try{const {data,error}=await sb.functions.invoke('ocr-
     if(error){let msg=String(error.message||error);try{const j=await error.context.json();if(j&&j.error)msg=j.error}catch(_){}return {error:msg}}return data}catch(e){return {error:String(e.message||e)}}}
 // 인식이 안 된 채 남은 장기(인식 대기)를 다시 시도. 같은 장기는 1분에 한 번만
 const ocrTried={};
-async function retryPending(){if(!sb||!session||!role)return;const {data}=await sb.from('buy_drafts').select('id,created_at').eq('status','new').order('created_at').limit(5);
+async function retryPending(){if(!sb||!session||!role)return;const {data}=await sb.from('buy_drafts').select('id,created_at').in('status',['new','processing']).order('created_at').limit(6);
   for(const d of (data||[])){const now=Date.now();if(now-new Date(d.created_at).getTime()<15000)continue;if(ocrTried[d.id]&&now-ocrTried[d.id]<60000)continue;ocrTried[d.id]=now;
-    const r=await runOcr(d.id);if(r&&r.error)toast('인식 실패: '+r.error);if(tab==='촬영')drawCap();if(tab==='사입'&&!formDirty&&viewBuy.refill)viewBuy.refill();refreshBell()}}
+    const r=await runOcr(d.id);if(r&&r.busy)toast('인식 서버가 혼잡합니다. 잠시 뒤 다시 시도합니다.');else if(r&&r.error)toast('인식 실패: '+r.error);if(tab==='촬영')drawCap();if(tab==='사입'&&!formDirty&&viewBuy.refill)viewBuy.refill();refreshBell()}}
 let capIds=LS.get('cap_ids',[]);
 function viewCapture(m){const c=el('div',{className:'card'});
   c.innerHTML=`<h2>장기 촬영</h2><div class="capbox"><p class="mut">찍으면 바로 인식합니다. 다 맞으면 자동 저장되고, 다르면 <b>사입</b>에서 확인합니다.</p>
@@ -185,7 +185,7 @@ function viewCapture(m){const c=el('div',{className:'card'});
     try{const path='y/'+uuid()+'.jpg';const up=await sb.storage.from('photos').upload(path,b64ToBlob(b64,'image/jpeg'),{contentType:'image/jpeg'});if(up.error)throw up.error;
       const {data,error}=await sb.from('buy_drafts').insert({photo_path:path,status:'new',source:'phone'}).select('id').single();if(error)throw error;
       capIds=[data.id,...capIds].slice(0,40);LS.set('cap_ids',capIds);drawCap();
-      const r=await runOcr(data.id);if(r&&r.error)toast('인식 실패: '+r.error);else if(r&&r.status==='submitted')toast('자동 저장됨');else toast('확인이 필요합니다');
+      const r=await runOcr(data.id);if(r&&r.busy)toast('인식 서버가 혼잡합니다. 잠시 뒤 다시 시도합니다.');else if(r&&r.error)toast('인식 실패: '+r.error);else if(r&&r.status==='submitted')toast('자동 저장됨');else toast('확인이 필요합니다');
       drawCap();refreshBell()}catch(err){toast('전송 실패: '+(err.message||err))}};
   drawCap()}
 async function drawCap(){const box=$('#caplist');if(!box)return;
