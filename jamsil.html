@@ -69,6 +69,7 @@ table.sum td,table.sum th{padding:8px 4px;font-size:14px}table.sum tr.sumtot td{
 .lot.c3{grid-template-columns:1fr 90px 38px}
 .cline{display:flex;align-items:center;gap:8px;margin-top:10px;background:#16233b;border:1px solid var(--accent);border-radius:10px;padding:8px 10px;font-size:12px;color:#9fb8e6}.cline b{color:#cfe0ff;font-size:13px}
 .copt{display:flex;align-items:center;gap:10px;border:2px solid transparent}.copt.on{border-color:var(--accent);background:#17233d}
+.st{font-size:11px;border-radius:999px;padding:2px 8px;white-space:nowrap;border:1px solid var(--line);color:var(--mut)}.st.w{background:#2a1f12;border-color:var(--warn);color:#f5d9a8}.st.b{background:#1d2b4a;border-color:#3b82f6;color:#9cc0ff}.st.g{background:#14351f;border-color:#22c55e;color:#7ee2a0}
 .rad{width:22px;height:22px;border-radius:50%;border:2px solid var(--mut);flex:0 0 22px;display:flex;align-items:center;justify-content:center}.copt.on .rad{border-color:var(--accent)}.copt.on .rad::after{content:'';width:12px;height:12px;border-radius:50%;background:var(--accent)}
 </style></head><body>
 <header><b>재고관리</b><span class="role" id="roleTag"></span><span style="margin-left:auto;display:flex;gap:6px"><button class="hbtn" id="bell" aria-label="알림">🔔<span class="badge" id="bellN" hidden></span></button><button class="hbtn" id="gear" aria-label="설정">⚙</button></span></header>
@@ -76,7 +77,7 @@ table.sum td,table.sum th{padding:8px 4px;font-size:14px}table.sum tr.sumtot td{
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script>
 /* ===== 잠실 재고관리 앱 v20 (역할: 관리자 / 매니저) ===== */
-const APP_VER='v29 (재고 메뉴, 재고 기록, 선택 후 확인)';
+const APP_VER='v30 (반품, 장부)';
 const isTouch=('ontouchstart' in window)||navigator.maxTouchPoints>0;
 const LS={get:(k,d)=>{try{return JSON.parse(localStorage.getItem('inv_'+k))??d}catch(e){return d}},set:(k,v)=>{try{localStorage.setItem('inv_'+k,JSON.stringify(v))}catch(e){}}};
 const DEF_URL='https://pmomcwgtvcwqgdcgtvsh.supabase.co';
@@ -104,7 +105,7 @@ function shrink(file){return new Promise((res,rej)=>{const img=new Image();const
     res(c.toDataURL('image/jpeg',0.9).split(',')[1])};img.onerror=rej;img.src=u})}
 
 const num=v=>Number(String(v==null?'':v).replace(/[^\d.-]/g,''))||0;
-const TABS_BY={admin:['매출','사입','사입완료','재고','장부','품목','품목 생성'],manager:['촬영','사입','재고','품목','품목 생성']};
+const TABS_BY={admin:['매출','사입','사입완료','재고','반품','장부','품목','품목 생성'],manager:['촬영','사입','재고','반품','품목','품목 생성']};
 function TABS(){return TABS_BY[role]||[]}
 async function refreshSession(){if(!sb)return;const {data}=await sb.auth.getSession();session=data.session;role=null;
   if(session){try{const r=await sb.rpc('my_role');role=r.data||null}catch(e){role=null}}
@@ -124,6 +125,8 @@ function render(){const m=$('#main');m.innerHTML='';
   else if(tab==='사입')viewBuy(m);
   else if(tab==='사입완료')viewDone(m);
   else if(tab==='재고')viewCount(m);
+  else if(tab==='반품')viewReturn(m);
+  else if(tab==='장부')viewLedger(m);
   else if(tab==='품목')viewItems(m);
   else if(tab==='품목 생성')viewNewItem(m);
   else m.appendChild(infoCard('<h2>'+esc(tab)+'</h2><p class="mut">준비 중입니다. 사입 다음 단계에서 만듭니다.</p>'));
@@ -172,7 +175,9 @@ async function refreshBell(){if(!sb||!session||!role)return;
   const n=role==='admin'?(sm.length+bellData.alerts.length):rv.length;
   const b=$('#bellN');b.textContent=n;b.hidden=!n;
   const nb=[...$('#nav').children].find(x=>x.textContent.startsWith('사입'));
-  if(nb){const k=role==='admin'?sm.length:rv.length;nb.innerHTML='사입'+(k?` <span class="badge">${k}</span>`:'')}}
+  if(nb){const k=role==='admin'?sm.length:rv.length;nb.innerHTML='사입'+(k?` <span class="badge">${k}</span>`:'')}
+  try{const {data:rt}=await sb.from('returns').select('id,shipped_date').eq('status','open');const rk=role==='admin'?(rt||[]).length:(rt||[]).filter(x=>!x.shipped_date).length;
+    const rb=[...$('#nav').children].find(x=>x.textContent.startsWith('반품'));if(rb)rb.innerHTML='반품'+(rk?` <span class="badge">${rk}</span>`:'')}catch(e){}}
 function openBell(){if(!session||!role){toast('로그인 필요');return}
   const p=popup(`<div style="display:flex;align-items:center"><h2 style="flex:1;margin:0">알림</h2><button class="iconbtn" id="x">✕</button></div><div id="bl"></div>`,440);
   $('#x',p.card).onclick=p.close;p.o.onclick=e=>{if(e.target===p.o)p.close()};const box=$('#bl',p.card);
@@ -793,6 +798,220 @@ function mergePopup(pid,pname){
 
 
 /* ---- 설정 ---- */
+/* ---- 반품: 매니저 등록(재고 바로 차감) → 택배 → 관리자 승인(장부) ---- */
+let retMode=LS.get('ret_mode',''),retItems=[],retVendor='',retVendorAuto=true,retMemo='',retEdit=null,retQ='',curRet=null;
+const md=d=>d?(+String(d).slice(5,7))+'/'+(+String(d).slice(8,10)):'';
+const mdAt=t=>{const d=new Date(t);return (d.getMonth()+1)+'/'+d.getDate()};
+function retState(d){if(d.status==='cancelled')return ['취소','st'];if(d.status==='approved')return d.shipped_date?['완료','st g']:['승인됨 · 택배 전','st w'];
+  return d.shipped_date?['택배 나감 '+md(d.shipped_date),'st b']:['포장 대기','st w']}
+const retSum=d=>(d.items||[]).map(it=>esc(it.name)+' ×'+num(it.qty)).join(', ');
+function retReset(){retItems=[];retVendor='';retVendorAuto=true;retMemo='';retEdit=null;retQ='';formDirty=false}
+async function retLastVendor(pid){const {data:bcs}=await sb.from('barcodes').select('id').eq('product_id',pid);const ids=(bcs||[]).map(b=>b.id);if(!ids.length)return '';
+  const {data}=await sb.from('buys').select('vendor,date,created_at').in('barcode_id',ids).order('date',{ascending:false}).order('created_at',{ascending:false}).limit(1);
+  const v=data&&data[0]?data[0].vendor:'';return vendors.some(x=>x.name===v)?v:''}
+async function retAdd(bid,pre){if(retItems.some(x=>x.b.id===bid)){toast('이미 넣은 상품입니다.');return false}
+  const {data:b}=await sb.from('barcodes').select('id,product_id,barcode,unit_name,pack_qty,is_rep,products(name)').eq('id',bid).maybeSingle();if(!b){toast('없는 상품입니다.');return false}
+  const {data:ls}=await sb.from('lots').select('id,expiry,qty').eq('barcode_id',bid);
+  const lots=(ls||[]).map(l=>({id:l.id,expiry:l.expiry,qty:num(l.qty)}));
+  const it={b,name:labelOf(b.products?b.products.name:'',b),lots,vals:{},mans:[{exp:'',qty:''}],vwarn:''};
+  if(pre){(pre.taken||[]).forEach(t=>{const l=it.lots.find(x=>x.id===t.lot);if(l)l.qty+=num(t.qty)});it.mans=[];
+    (pre.lots||[]).forEach(pl=>{const l=it.lots.find(x=>(x.expiry||'')===(pl.expiry||'')&&!(x.id in it.vals));if(l&&!pl.manual)it.vals[l.id]=num(pl.qty);else it.mans.push({exp:pl.expiry||'',qty:num(pl.qty)})});it.mans.push({exp:'',qty:''})}
+  it.lots=it.lots.filter(l=>l.qty>0||(l.id in it.vals)).sort((x,y)=>String(x.expiry||'9').localeCompare(String(y.expiry||'9')));
+  it.total=(ls||[]).reduce((a,l)=>a+num(l.qty),0)+(pre?num(pre.qty):0);
+  if(!pre){const lv=await retLastVendor(b.product_id);if(lv){if(!retVendor||(retVendorAuto&&!retItems.length)){retVendor=lv;retVendorAuto=true}else if(lv!==retVendor)it.vwarn=lv}}
+  retItems.push(it);formDirty=true;return true}
+function retPayload(){const out=[];let bad='';
+  retItems.forEach(it=>{const lots=[];it.lots.forEach(l=>{const q=num(it.vals[l.id]);if(q>0)lots.push({expiry:l.expiry||'',qty:q,manual:false})});
+    it.mans.forEach(mn=>{const q=num(mn.qty);if(q<=0)return;const e=parseExp(mn.exp);if(!e){bad=it.name+': 직접 입력한 유통기한을 확인해 주세요.';return}lots.push({expiry:e,qty:q,manual:true})});
+    if(lots.length)out.push({barcode_id:it.b.id,name:it.name,lots})});
+  return {out,bad}}
+function viewReturn(m){if(!retMode)retMode=role==='admin'?'list':'new';
+  const sg=el('div',{className:'seg'});sg.innerHTML=`<button data-m="new" class="${retMode==='new'?'on':''}">${retEdit?'반품 수정':'반품 등록'}</button><button data-m="list" class="${retMode==='list'?'on':''}">반품 목록</button>`;m.appendChild(sg);
+  sg.querySelectorAll('button').forEach(b=>b.onclick=()=>{if(b.dataset.m===retMode)return;if(retMode==='new'&&retEdit){if(!confirm('수정을 그만둘까요?'))return;retReset()}retMode=b.dataset.m;LS.set('ret_mode',retMode);curRet=null;render()});
+  if(retMode==='list')viewReturnList(m);else viewReturnNew(m)}
+function viewReturnNew(m){const c=el('div',{className:'card',style:'max-width:620px'});m.appendChild(c);let timer=null;
+  c.innerHTML=`<h2>${retEdit?'반품 수정 <span class="mini">· 저장하면 재고가 새 내용대로 다시 계산됩니다</span>':'반품 등록'}</h2>
+    <label>상품 추가</label><div style="display:flex;gap:6px"><input id="rq" placeholder="상품명 또는 바코드" value="${esc(retQ)}" style="flex:1"><button class="scan" id="rscan">📷</button></div><div id="rl"></div>
+    <label>거래처 <span class="auto" id="rauto" ${retVendor&&retVendorAuto?'':'hidden'}>자동</span></label>
+    <select id="rv"><option value="">거래처 선택</option>${vendors.map(v=>`<option ${v.name===retVendor?'selected':''}>${esc(v.name)}</option>`).join('')}</select>
+    <div class="mini" id="rvn" style="margin-top:4px"></div><div id="ri" style="margin-top:12px"></div>
+    <label>메모 (선택)</label><input id="rm" placeholder="예: 유통기한 임박" value="${esc(retMemo)}">
+    <div class="tot"><span>반품 수량</span><span id="rt"></span></div>
+    <div class="warnbox">${retEdit?'저장하면 <b>재고가 새 내용대로 바뀝니다.</b>':'등록하면 <b>재고가 바로 줄어듭니다.</b>'}</div>
+    <div class="row" style="margin-top:10px"><button class="btn" id="rsave">${retEdit?'수정 저장':'반품 등록'}</button>${retEdit?'<button class="btn gray" id="rcancel" style="flex:0 0 110px">그만두기</button>':''}</div>`;
+  const vnote=()=>{$('#rvn',c).textContent=(retVendor&&retVendorAuto)?'이 상품을 가장 최근에 사입한 거래처입니다. 다르면 바꿔 주세요.':'';$('#rauto',c).hidden=!(retVendor&&retVendorAuto);$('#rv',c).value=retVendor};
+  $('#rv',c).onchange=e=>{retVendor=e.target.value;retVendorAuto=false;formDirty=true;vnote();drawItems()};
+  $('#rm',c).oninput=e=>{retMemo=e.target.value;formDirty=true};
+  function tot(){const {out}=retPayload();const n=out.reduce((a,x)=>a+x.lots.reduce((s,l)=>s+l.qty,0),0);$('#rt',c).textContent=out.length?out.length+'품목 · '+n+'개':'—'}
+  function drawItems(){const box=$('#ri',c);box.innerHTML='';
+    retItems.forEach((it,ix)=>{const bc=el('div',{className:'bcard'});const g='grid-template-columns:1fr 64px 84px';
+      let h=`<div class="bhead" style="align-items:center"><b>${esc(it.name)}</b>${it.b.is_rep?'<span class="rep">대표</span>':''}<span class="mini" style="margin-left:auto">현재고 ${it.total}</span><button class="minus" data-del="1" style="width:38px;margin-left:6px">✕</button></div>`;
+      if(it.vwarn&&it.vwarn!==retVendor)h+=`<div class="mini" style="color:${YEL};margin-top:4px">이 상품은 최근에 ${esc(it.vwarn)}에서 사입했습니다. 거래처를 확인해 주세요.</div>`;
+      h+=`<div class="lot h" style="${g}"><div style="text-align:left">유통기한</div><div style="text-align:center">현재고</div><div style="text-align:center">반품 수량</div></div>`;
+      it.lots.forEach(l=>{h+=`<div class="lot" style="${g}"><div>${l.expiry?esc(l.expiry):'<span class="mut">유통기한 없음</span>'}</div><div style="text-align:center">${l.qty}</div><input inputmode="numeric" data-lot="${l.id}" placeholder="0" value="${it.vals[l.id]?it.vals[l.id]:''}"></div>`});
+      if(!it.lots.length)h+=`<div class="mini" style="margin-top:6px">앱에 남은 재고가 없습니다. 아래에 직접 입력해 주세요.</div>`;
+      h+=`<div class="lab" style="margin-top:10px">목록에 없는 유통기한 (직접 입력)</div>`;
+      it.mans.forEach((mn,k)=>{h+=`<div class="lot" style="${g};margin-top:${k?6:0}px"><input data-me="${k}" placeholder="예: 2701" value="${esc(mn.exp)}" style="text-align:left;padding-left:10px"><div style="text-align:center" class="mini">—</div><input inputmode="numeric" data-mq="${k}" placeholder="0" value="${mn.qty||''}"></div>`});
+      bc.innerHTML=h;box.appendChild(bc);
+      $('[data-del]',bc).onclick=()=>{retItems.splice(ix,1);if(!retItems.length&&retVendorAuto&&!retEdit){retVendor=''}vnote();drawItems()};
+      bc.querySelectorAll('[data-lot]').forEach(i=>i.oninput=()=>{it.vals[i.dataset.lot]=num(i.value);formDirty=true;tot()});
+      bc.querySelectorAll('[data-me]').forEach(i=>{i.oninput=()=>{it.mans[+i.dataset.me].exp=i.value;formDirty=true};
+        i.onblur=()=>{const k=+i.dataset.me,v=i.value.trim();if(!v)return;const e=parseExp(v);if(e===null){toast('유통기한을 알아볼 수 없습니다. 예: 2701, 2027-01');return}it.mans[k].exp=e;i.value=e}});
+      bc.querySelectorAll('[data-mq]').forEach(i=>{i.oninput=()=>{it.mans[+i.dataset.mq].qty=num(i.value);formDirty=true;tot()};
+        i.onblur=()=>{const last=it.mans[it.mans.length-1];if(num(last.qty)>0&&last.exp){it.mans.push({exp:'',qty:''});drawItems()}}})});
+    tot()}
+  async function pick(bid){if(await retAdd(bid)){retQ='';$('#rq',c).value='';$('#rl',c).innerHTML='';vnote();drawItems()}}
+  async function drawList(){const box=$('#rl',c);if(!retQ.trim()){box.innerHTML='';return}const list=(await searchProducts(retQ)).slice(0,8);if(!box.isConnected)return;box.innerHTML='';
+    if(!list.length){box.innerHTML='<p class="mini" style="margin-top:6px">찾는 상품이 없습니다.</p>';return}
+    list.forEach(p=>{const r=el('div',{className:'pick'});r.innerHTML=`<div style="flex:1"><b>${esc(p.name)}</b>${p.maker?` <span class="tag">${esc(p.maker)}</span>`:''}</div>`;const sub=el('div',{style:'padding-left:10px'});
+      r.onclick=async()=>{const {data:bcs}=await sb.from('barcodes').select('id,unit_name,pack_qty,is_rep,barcode').eq('product_id',p.id);const L=(bcs||[]).sort((a,b)=>(b.is_rep?1:0)-(a.is_rep?1:0));
+        if(L.length===1){pick(L[0].id);return}sub.innerHTML='';L.forEach(b=>{const br=el('div',{className:'pick'});br.innerHTML=`<div style="flex:1">${esc(unitOf(b)||'낱개')}${b.is_rep?'<span class="rep">대표</span>':''} <span class="mini">${esc(b.barcode||'')}</span></div>`;br.onclick=()=>pick(b.id);sub.appendChild(br)})};
+      box.append(r,sub)})}
+  $('#rq',c).oninput=e=>{retQ=e.target.value;clearTimeout(timer);timer=setTimeout(drawList,250)};
+  $('#rscan',c).onclick=async()=>{const code=await scanBarcode();if(!code)return;const {data}=await sb.from('barcodes').select('id').eq('barcode',code).limit(1);
+    if(data&&data[0])pick(data[0].id);else{retQ=code;$('#rq',c).value=code;drawList();toast('이 바코드로 등록된 상품이 없습니다.')}};
+  if($('#rcancel',c))$('#rcancel',c).onclick=()=>{retReset();retMode='list';render()};
+  $('#rsave',c).onclick=async()=>{if(!retVendor){toast('거래처를 골라 주세요.');return}const {out,bad}=retPayload();if(bad){toast(bad);return}if(!out.length){toast('반품 수량을 넣어 주세요.');return}
+    const over=[];retItems.forEach(it=>it.lots.forEach(l=>{if(num(it.vals[l.id])>l.qty)over.push(it.name)}));
+    const rows=out.map(x=>`<div class="pv"><span>${esc(x.name)}</span><b>${x.lots.reduce((s,l)=>s+l.qty,0)}개</b></div><div class="mini">${x.lots.map(l=>esc(l.expiry||'유통기한 없음')+' × '+l.qty+(l.manual?' (직접 입력)':'')).join(' · ')}</div>`).join('');
+    const p=popup(`<h3>${retEdit?'이렇게 고칠까요?':'이대로 반품 등록할까요?'}</h3><div class="pv"><span class="mut">거래처</span><b>${esc(retVendor)}</b></div>${rows}
+      ${over.length?`<div class="warnbox" style="margin-top:10px">현재고보다 많이 넣은 상품이 있습니다: ${esc([...new Set(over)].join(', '))}</div>`:''}
+      <div class="warnbox" style="margin-top:10px">${retEdit?'재고가 새 내용대로 바뀝니다.':'등록하면 재고가 바로 줄어듭니다.'}</div>
+      <div class="row" style="margin-top:12px"><button class="btn" id="ok">${retEdit?'저장':'등록'}</button><button class="btn gray" id="no">취소</button></div>`,400);
+    $('#no',p.card).onclick=p.close;
+    $('#ok',p.card).onclick=async()=>{$('#ok',p.card).disabled=true;
+      const r=retEdit?await sb.rpc('return_update',{p_id:retEdit,p_vendor:retVendor,p_items:out,p_memo:retMemo}):await sb.rpc('return_create',{p_vendor:retVendor,p_items:out,p_memo:retMemo});
+      if(r.error){$('#ok',p.card).disabled=false;toast('실패: '+r.error.message);return}p.close();
+      if(retEdit){const id=retEdit;retReset();retMode='list';curRet=id;toast('수정했습니다.');render();return}
+      sb.functions.invoke('notify-return',{body:{return_id:r.data}}).catch(()=>{});
+      const vn=retVendor,n=out.reduce((a,x)=>a+x.lots.reduce((s,l)=>s+l.qty,0),0);retReset();retMode='list';LS.set('ret_mode','list');render();
+      const d=popup(`<h3>📦 반품 등록 완료</h3><div class="pv"><span>${esc(vn)}</span><b>${out.length}품목 · ${n}개</b></div>
+        <div class="warnbox" style="margin-top:12px;font-size:15px"><b>지금 택배를 포장해 두세요.</b><br>${out.map(x=>esc(x.name)+' × '+x.lots.reduce((s,l)=>s+l.qty,0)).join('<br>')}</div>
+        <div class="mini" style="margin-top:10px">재고에서 뺐습니다. 관리자에게 알림을 보냈습니다.</div><button class="btn" id="ok" style="margin-top:12px">확인</button>`,360);
+      $('#ok',d.card).onclick=d.close}};
+  vnote();drawItems();if(retQ)drawList()}
+function shipPopup(d,after){const p=popup(`<h3>택배 나간 날</h3><p class="mini">${esc(d.vendor)} · ${retSum(d)}</p><input type="date" id="dt" value="${d.shipped_date||today()}">
+  <div class="row" style="margin-top:12px"><button class="btn" id="ok">확인</button><button class="btn gray" id="no">취소</button></div>${d.shipped_date?'<button class="btn gray" id="clr" style="margin-top:8px">아직 안 나감으로 되돌리기</button>':''}`,340);
+  const go=async v=>{const {error}=await sb.rpc('return_ship',{p_id:d.id,p_date:v});if(error){toast('실패: '+error.message);return}p.close();toast(v?'택배 날짜를 기록했습니다.':'되돌렸습니다.');after()};
+  $('#no',p.card).onclick=p.close;$('#ok',p.card).onclick=()=>{const v=$('#dt',p.card).value;if(!v){toast('날짜를 골라 주세요.');return}go(v)};if($('#clr',p.card))$('#clr',p.card).onclick=()=>go(null)}
+async function viewReturnList(m){const adm=role==='admin',two=adm&&window.innerWidth>=900;let L,R=null;
+  if(two){const w=el('div',{className:'ml'});L=el('div');R=el('div');w.append(L,R);m.appendChild(w)}else{L=el('div');m.appendChild(L)}
+  const {data,error}=await sb.from('returns').select('*').order('created_at',{ascending:false}).limit(200);if(!L.isConnected)return;
+  if(error){L.appendChild(infoCard('<p class="warnbox">불러오기 실패: '+esc(error.message)+'</p>'));return}
+  const all=data||[];const reload=()=>render();
+  if(adm&&!two&&curRet){const d=all.find(x=>x.id===curRet);if(d){retDetail(L,d,true,reload);return}curRet=null}
+  if(!all.length){L.appendChild(infoCard('<p class="mut">등록된 반품이 없습니다.</p>'));if(R)R.innerHTML='';return}
+  if(adm&&two){const box=el('div',{className:'card',style:'padding:0'});L.appendChild(box);if(!curRet||!all.some(x=>x.id===curRet))curRet=(all.find(x=>x.status==='open')||all[0]).id;
+    all.forEach(d=>{const [t,cls]=retState(d);const r=el('div',{className:'vrow',style:d.id===curRet?'background:#17233d':''});
+      r.innerHTML=`<div style="flex:1;min-width:0"><b>${esc(d.vendor)}</b><div class="mini">${mdAt(d.created_at)} 등록 · ${(d.items||[]).length}품목 · ${won(d.confirmed_amount??d.calc_amount)}</div></div><span class="${cls}">${t}</span>`;
+      r.onclick=()=>{curRet=d.id;render()};box.appendChild(r)});
+    retDetail(R,all.find(x=>x.id===curRet),false,reload);return}
+  all.forEach(d=>{const [t,cls]=retState(d);const c=el('div',{className:'card',style:d.status==='cancelled'?'opacity:.55':''});
+    c.innerHTML=`<div class="bhead" style="align-items:center"><b>${esc(d.vendor)}</b><span class="${cls}">${t}</span><span class="mini" style="margin-left:auto">${mdAt(d.created_at)} 등록</span></div>
+      <div class="mini" style="margin-top:4px">${retSum(d)}${adm?' · '+won(d.confirmed_amount??d.calc_amount):''}</div>${d.memo?`<div class="mini">메모: ${esc(d.memo)}</div>`:''}`;
+    if(adm){c.style.cursor='pointer';c.onclick=()=>{curRet=d.id;render()}}
+    else if(d.status!=='cancelled'){if(!d.shipped_date){const row=el('div',{className:'row',style:'margin-top:10px'});
+        const b1=el('button',{className:'btn',textContent:'택배 보냄 (오늘)'}),b2=el('button',{className:'btn gray',textContent:'날짜 선택',style:'flex:0 0 110px'});row.append(b1,b2);c.appendChild(row);
+        b1.onclick=()=>{const p=popup(`<h3>택배를 보냈나요?</h3><p class="mini">${esc(d.vendor)} · ${retSum(d)}</p><div class="pv"><span class="mut">택배 나간 날</span><b>오늘 (${md(today())})</b></div>
+          <div class="row" style="margin-top:12px"><button class="btn" id="ok">확인</button><button class="btn gray" id="no">취소</button></div>`,340);$('#no',p.card).onclick=p.close;
+          $('#ok',p.card).onclick=async()=>{const {error}=await sb.rpc('return_ship',{p_id:d.id,p_date:today()});if(error){toast('실패: '+error.message);return}p.close();toast('기록했습니다.');reload()}};
+        b2.onclick=()=>shipPopup(d,reload)}
+      else{const b=el('button',{className:'iconbtn',textContent:'택배 날짜 바꾸기',style:'margin-top:8px;font-size:13px'});b.onclick=()=>shipPopup(d,reload);c.appendChild(b)}}
+    L.appendChild(c)})}
+function retDetail(parent,d,withBack,reload){parent.innerHTML='';const c=el('div',{className:'card'});parent.appendChild(c);const [t,cls]=retState(d);
+  const rows=(d.items||[]).map(it=>(it.lots||[]).map((l,k)=>`<tr><td style="text-align:left">${k?'':esc(it.name)}</td><td>${esc(l.expiry||'없음')}${l.manual?' <span class="tag">직접 입력</span>':''}</td><td>${num(l.qty)}</td><td>${k?'':won(it.cost)}</td><td>${k?'':won(it.amount)}</td></tr>`).join('')).join('');
+  const who=e=>esc(String(e||'').split('@')[0]);
+  c.innerHTML=`${withBack?'<button class="iconbtn" id="bk" style="margin-bottom:10px">← 목록</button>':''}<div class="bhead" style="align-items:center"><h2 style="margin:0">${esc(d.vendor)} 반품</h2><span class="${cls}">${t}</span></div>
+    <div class="pv" style="font-size:14px"><span class="mut">등록</span><span>${fmtAt(d.created_at)} · ${who(d.created_by)}</span></div>
+    <div class="pv" style="font-size:14px"><span class="mut">택배 나간 날</span><span>${d.shipped_date?esc(d.shipped_date):'아직 안 나감'} ${d.status!=='cancelled'?'<button class="iconbtn" id="ship" style="padding:4px 10px;font-size:13px;margin-left:6px">바꾸기</button>':''}</span></div>
+    ${d.memo?`<div class="pv" style="font-size:14px"><span class="mut">메모</span><span>${esc(d.memo)}</span></div>`:''}
+    ${d.approved_at?`<div class="pv" style="font-size:14px"><span class="mut">승인</span><span>${fmtAt(d.approved_at)}</span></div>`:''}
+    <table class="pt"><tr><th style="text-align:left">상품</th><th>유통기한</th><th>보낸 수량</th><th>사입가</th><th>금액</th></tr>${rows}</table>
+    <div class="tot"><span>우리가 계산한 금액</span><span>${won(d.calc_amount)}</span></div>
+    ${d.confirmed_amount!=null?`<div class="tot" style="padding-top:0"><span>거래처 확정 금액</span><span>${won(d.confirmed_amount)} <span class="mini" style="color:${YEL}">차이 ${won(num(d.confirmed_amount)-num(d.calc_amount))}</span></span></div>`:''}
+    <div class="mini">${d.status==='open'?'재고는 등록할 때 이미 줄었습니다. 승인하면 이 금액이 장부에 반품(−)으로 올라갑니다. 거래처 통보 금액이 다르면 장부에서 고칩니다.':d.status==='approved'?'장부에 올라가 있습니다. 거래처 통보 금액은 장부의 반품 줄에서 고칩니다.':'취소된 반품입니다. 재고는 되돌렸습니다.'}</div>
+    <div class="row" style="margin-top:12px" id="acts"></div>`;
+  if(withBack)$('#bk',c).onclick=()=>{curRet=null;render()};if($('#ship',c))$('#ship',c).onclick=()=>shipPopup(d,reload);
+  const acts=$('#acts',c);const ask=(title,body,okLabel,okCls,fn)=>{const p=popup(`<h3>${title}</h3>${body}<div class="row" style="margin-top:12px"><button class="btn ${okCls}" id="ok">${okLabel}</button><button class="btn gray" id="no">취소</button></div>`,380);
+    $('#no',p.card).onclick=p.close;$('#ok',p.card).onclick=async()=>{$('#ok',p.card).disabled=true;const {error}=await fn();if(error){$('#ok',p.card).disabled=false;toast('실패: '+error.message);return}p.close();reload()}};
+  if(d.status==='open'){const a=el('button',{className:'btn ok',textContent:'승인 (장부에 올림)'}),e=el('button',{className:'btn gray',textContent:'수정'});acts.append(a,e);
+    a.onclick=()=>ask('장부에 올릴까요?',`<div class="pv"><span>${esc(d.vendor)}</span><b>반품 −${won(d.calc_amount)}</b></div><p class="mini">거래처 통보 금액이 다르면 나중에 장부에서 고칠 수 있습니다.</p>`,'승인','ok',()=>sb.rpc('return_approve',{p_id:d.id}));
+    e.onclick=async()=>{retReset();retEdit=d.id;retVendor=d.vendor;retVendorAuto=false;retMemo=d.memo||'';for(const it of (d.items||[]))await retAdd(it.barcode_id,it);formDirty=false;retMode='new';render()}}
+  if(d.status!=='cancelled'){const x=el('button',{className:'btn bad',textContent:'반품 취소 (재고 되돌림)',style:'flex:0 0 190px'});acts.appendChild(x);
+    x.onclick=()=>ask('반품을 취소할까요?',`<p class="mini">${retSum(d)}</p><div class="warnbox">재고가 다시 늘어납니다.${d.status==='approved'?' 장부에 올린 반품 금액도 빠집니다.':''}</div>`,'반품 취소','bad',()=>sb.rpc('return_cancel',{p_id:d.id}))}}
+
+/* ---- 장부 (관리자): 거래처별 남은 금액, 원장, 결제 입력 ---- */
+let curLv=LS.get('lv',null),lvRange=LS.get('lv_range','month'),lvFrom='',lvTo='',lvHidden=false,lvQ='';
+function lvDates(){const iso=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;const n=new Date();
+  if(lvRange==='all')return ['0000-01-01','9999-12-31'];if(lvRange==='custom')return [lvFrom||today(),lvTo||lvFrom||today()];
+  if(lvRange==='prev')return [iso(new Date(n.getFullYear(),n.getMonth()-1,1)),iso(new Date(n.getFullYear(),n.getMonth(),0))];
+  if(lvRange==='3m')return [iso(new Date(n.getFullYear(),n.getMonth()-2,1)),iso(n)];return [iso(new Date(n.getFullYear(),n.getMonth(),1)),iso(n)]}
+function payPopup(vendor,e,after){const p=popup(`<h3>${e?'결제 수정':'결제 입력'} <span class="mini">· ${esc(vendor)}</span></h3>
+  <label>날짜</label><input type="date" id="d" value="${e?esc(e.date||today()):today()}"><label>금액</label><input id="a" inputmode="numeric" value="${e?won(e.amount):''}" placeholder="0">
+  <label>메모 (선택)</label><input id="n" value="${e?esc(e.note||''):''}" placeholder="예: 계좌이체">
+  <div class="row" style="margin-top:14px"><button class="btn" id="ok">저장</button><button class="btn gray" id="no">취소</button></div>${e?'<button class="btn bad" id="del" style="margin-top:8px">이 결제 삭제</button>':''}`,360);
+  const a=$('#a',p.card);a.oninput=()=>{const v=num(a.value);a.value=v?won(v):''};$('#no',p.card).onclick=p.close;
+  $('#ok',p.card).onclick=async()=>{const amt=num(a.value),dt=$('#d',p.card).value;if(!dt){toast('날짜를 골라 주세요.');return}if(amt<=0){toast('금액을 넣어 주세요.');return}
+    const row={vendor,date:dt,kind:'pay',item_name:'결제',amount:amt,note:$('#n',p.card).value.trim()||null};
+    const r=e?await sb.from('ledger_entries').update(row).eq('id',e.id):await sb.from('ledger_entries').insert(row);if(r.error){toast('실패: '+r.error.message);return}p.close();toast('저장했습니다.');after()};
+  if(e)$('#del',p.card).onclick=async()=>{if(!confirm('이 결제 기록을 삭제할까요?'))return;const {error}=await sb.from('ledger_entries').delete().eq('id',e.id).eq('kind','pay');if(error){toast('실패: '+error.message);return}p.close();toast('삭제했습니다.');after()}}
+async function viewLedger(m){if(role!=='admin'){m.appendChild(infoCard('<p class="mut">관리자만 볼 수 있습니다.</p>'));return}
+  const two=window.innerWidth>=900;let L,R=null;if(two){const w=el('div',{className:'ml'});L=el('div',{className:'card',style:'padding:0'});R=el('div');w.append(L,R);m.appendChild(w)}else{L=el('div',{className:'card',style:'padding:0'});m.appendChild(L)}
+  const {data,error}=await sb.from('vendor_balance').select('*');if(!L.isConnected)return;if(error){L.innerHTML='<p class="warnbox" style="margin:12px">불러오기 실패: '+esc(error.message)+'</p>';return}
+  const all=(data||[]).sort((a,b)=>(num(a.sort)-num(b.sort))||String(a.vendor).localeCompare(String(b.vendor),'ko'));
+  const reload=()=>render();
+  if(!two&&curLv){const v=all.find(x=>x.vendor_id===curLv);if(v){L.style.padding='14px';ledgerDetail(L,v,true,reload);return}curLv=null}
+  const shown=all.filter(v=>lvHidden||!v.hidden);const total=all.filter(v=>!v.hidden).reduce((a,v)=>a+num(v.balance),0);
+  L.innerHTML=`<div class="vrow" style="cursor:default"><div style="flex:1"><span class="mini">전체 미지급</span><div style="font-size:22px;font-weight:700">${won(total)}</div></div><button class="iconbtn" id="hid">${lvHidden?'숨김 감추기':'숨김 보기'}</button></div>
+    <div style="padding:8px 12px;border-bottom:1px solid var(--line)"><input id="lq" placeholder="거래처 검색" value="${esc(lvQ)}"></div><div id="ll"></div>`;
+  $('#hid',L).onclick=()=>{lvHidden=!lvHidden;render()};
+  function drawList(){const box=$('#ll',L);box.innerHTML='';const q=lvQ.trim();const list=shown.filter(v=>!q||String(v.vendor).includes(q));
+    if(!list.length){box.innerHTML='<p class="mini" style="padding:12px">거래처가 없습니다.</p>';return}
+    list.forEach(v=>{const r=el('div',{className:'vrow',style:(two&&v.vendor_id===curLv?'background:#17233d;':'')+(v.hidden?'opacity:.5':'')});
+      r.innerHTML=`<div style="flex:1;min-width:0"><b>${esc(v.vendor)}</b>${v.hidden?' <span class="tag">숨김</span>':''}</div><b>${won(v.balance)}</b>`;r.onclick=()=>{curLv=v.vendor_id;LS.set('lv',curLv);render()};box.appendChild(r)})}
+  $('#lq',L).oninput=e=>{lvQ=e.target.value;drawList()};drawList();
+  if(two){if(!curLv||!all.some(v=>v.vendor_id===curLv)){curLv=shown[0]?shown[0].vendor_id:null;drawList()}
+    const v=all.find(x=>x.vendor_id===curLv);if(v)ledgerDetail(R,v,false,reload);else R.innerHTML='<div class="card"><p class="mut">거래처가 없습니다.</p></div>'}}
+async function ledgerDetail(parent,v,withBack,reload){parent.innerHTML='';const c=withBack?parent:el('div',{className:'card'});if(!withBack)parent.appendChild(c);
+  const {data:es,error}=await sb.from('ledger_entries').select('*').eq('vendor',v.vendor).order('date').order('created_at').limit(5000);if(!c.isConnected)return;
+  if(error){c.innerHTML='<p class="warnbox">불러오기 실패: '+esc(error.message)+'</p>';return}
+  const rids=(es||[]).filter(e=>e.kind==='return'&&String(e.batch_id||'').startsWith('ret:')).map(e=>+String(e.batch_id).slice(4));let rmap={};
+  if(rids.length){const {data:rs}=await sb.from('returns').select('id,status,calc_amount,confirmed_amount,shipped_date,items').in('id',rids);(rs||[]).forEach(r=>rmap[r.id]=r)}
+  const retOf=e=>rmap[+String(e.batch_id||'').slice(4)];
+  const ents=(es||[]).filter(e=>['buy','return','pay'].includes(e.kind)&&!(e.kind==='return'&&retOf(e)&&retOf(e).status==='cancelled'));
+  const [f,t]=lvDates();let bal=num(v.opening),carry=num(v.opening);const sign=e=>e.kind==='buy'?num(e.amount):-num(e.amount);
+  const rows=[];ents.forEach(e=>{const d=e.date||'';if(d<f){bal+=sign(e);carry=bal}else if(d<=t){bal+=sign(e);rows.push({e,bal})}});
+  const chips=[['month','이번달'],['prev','지난달'],['3m','3개월'],['all','전체'],['custom','날짜 지정']];
+  let h=`${withBack?'<button class="iconbtn" id="bk" style="margin-bottom:10px">← 거래처 목록</button>':''}
+    <div class="bhead" style="align-items:center"><h2 style="margin:0">${esc(v.vendor)}</h2><span class="mini">남은 금액</span><b style="font-size:18px">${won(v.balance)}</b>
+    <span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap"><button class="iconbtn" id="pay" style="background:var(--accent);border-color:var(--accent);color:#fff">+ 결제 입력</button><button class="iconbtn" id="open">기초 잔액</button><button class="iconbtn" id="hide">${v.hidden?'숨김 풀기':'숨기기'}</button></span></div>
+    <div class="chips" style="margin-top:10px">${chips.map(x=>`<span class="chip ${lvRange===x[0]?'on':''}" data-r="${x[0]}">${x[1]}</span>`).join('')}</div>
+    ${lvRange==='custom'?`<div class="row" style="margin-bottom:10px"><input type="date" id="f" value="${esc(f)}"><input type="date" id="t" value="${esc(t)}"></div>`:''}
+    <div style="overflow-x:auto"><table class="pt"><tr><th style="text-align:left">날짜</th><th style="text-align:left">구분</th><th style="text-align:left">내용</th><th>사입(+)</th><th>반품·결제(−)</th><th>잔액</th></tr>
+    <tr><td style="text-align:left">${lvRange==='all'?'':md(f)}</td><td style="text-align:left"><span class="tag">${lvRange==='all'?'기초':'이월'}</span></td><td style="text-align:left" class="mut">${lvRange==='all'?'기초 잔액':'이 기간 전까지'}</td><td></td><td></td><td>${won(carry)}</td></tr>`;
+  rows.forEach(({e,bal},i)=>{const r=e.kind==='return'?retOf(e):null;let what='',tag='';
+    if(e.kind==='buy'){tag='<span class="tag">사입</span>';what=`<span ${e.batch_id?`data-b="${i}" style="cursor:pointer;text-decoration:underline"`:''}>${esc(e.item_name||'사입')}${e.batch_id?' ›':''}</span>`+(e.qty?` <span class="mini">${num(e.qty)} × ${won(e.unit_price)}</span>`:'')}
+    else if(e.kind==='pay'){tag='<span class="st b">결제</span>';what=`<span data-p="${i}" style="cursor:pointer">${esc(e.note||'결제')} ✎</span>`}
+    else{tag='<span class="st w">반품</span>';what=esc(e.item_name||'반품')+(r&&r.shipped_date?' · 택배 '+md(r.shipped_date):r?' · 택배 전':'')+(e.note?` <span class="mini">${esc(e.note)}</span>`:'');
+      if(r)what+=`<div class="mini" style="margin-top:4px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">우리 계산 ${won(r.calc_amount)} → 거래처 확정 <input data-c="${i}" inputmode="numeric" style="width:110px;padding:5px;display:inline-block" value="${r.confirmed_amount!=null?won(r.confirmed_amount):''}" placeholder="${won(r.calc_amount)}">
+        ${r.confirmed_amount!=null&&num(r.confirmed_amount)!==num(r.calc_amount)?`<span style="color:${YEL}">차이 ${won(num(r.confirmed_amount)-num(r.calc_amount))}</span>`:''}<button class="iconbtn" data-cs="${i}" style="padding:4px 10px;font-size:13px">저장</button></div>`}
+    h+=`<tr><td style="text-align:left;white-space:nowrap">${md(e.date)}</td><td style="text-align:left">${tag}</td><td style="text-align:left">${what}</td><td>${e.kind==='buy'?won(e.amount):''}</td><td style="color:#7ee2a0">${e.kind!=='buy'?won(e.amount):''}</td><td>${won(bal)}</td></tr>`});
+  h+=`</table></div>${rows.length?'':'<p class="mini" style="margin-top:8px">이 기간에 거래가 없습니다.</p>'}<div class="mini" style="margin-top:10px">사입 줄을 누르면 그 장기가 열립니다. 반품 줄에 거래처가 통보한 금액을 넣으면 잔액이 그 금액으로 다시 계산됩니다.</div>`;
+  c.innerHTML=h;
+  if(withBack)$('#bk',c).onclick=()=>{curLv=null;LS.set('lv',null);render()};
+  c.querySelectorAll('[data-r]').forEach(x=>x.onclick=()=>{lvRange=x.dataset.r;LS.set('lv_range',lvRange);if(lvRange==='custom'&&!lvFrom){lvFrom=today();lvTo=today()}reload()});
+  if($('#f',c)){$('#f',c).onchange=e=>{lvFrom=e.target.value;reload()};$('#t',c).onchange=e=>{lvTo=e.target.value;reload()}}
+  c.querySelectorAll('[data-b]').forEach(x=>x.onclick=()=>batchPopup(rows[+x.dataset.b].e.batch_id));
+  c.querySelectorAll('[data-p]').forEach(x=>x.onclick=()=>payPopup(v.vendor,rows[+x.dataset.p].e,reload));
+  c.querySelectorAll('[data-c]').forEach(x=>x.oninput=()=>{const n=num(x.value);x.value=x.value.trim()===''?'':won(n)});
+  c.querySelectorAll('[data-cs]').forEach(x=>x.onclick=async()=>{const i=+x.dataset.cs,r=retOf(rows[i].e),inp=c.querySelector(`[data-c="${i}"]`);const raw=inp.value.trim();
+    const {error}=await sb.rpc('return_confirm',{p_id:r.id,p_amount:raw===''?null:num(raw)});if(error){toast('실패: '+error.message);return}toast(raw===''?'우리 계산 금액으로 되돌렸습니다.':'거래처 확정 금액을 반영했습니다.');reload()});
+  $('#pay',c).onclick=()=>payPopup(v.vendor,null,reload);
+  $('#hide',c).onclick=async()=>{const {error}=await sb.from('vendor_ledger').update({hidden:!v.hidden}).eq('vendor_id',v.vendor_id);if(error){toast('실패: '+error.message);return}reload()};
+  $('#open',c).onclick=()=>{const p=popup(`<h3>기초 잔액 <span class="mini">· ${esc(v.vendor)}</span></h3><p class="mini">앱을 쓰기 전부터 남아 있던 미지급 금액입니다.</p><input id="a" inputmode="numeric" value="${won(v.opening)}">
+    <div class="row" style="margin-top:12px"><button class="btn" id="ok">저장</button><button class="btn gray" id="no">취소</button></div>`,340);const a=$('#a',p.card);a.oninput=()=>{const neg=a.value.trim().startsWith('-');const n=Math.abs(num(a.value));a.value=(neg?'-':'')+(n?won(n):'')};
+    $('#no',p.card).onclick=p.close;$('#ok',p.card).onclick=async()=>{const {error}=await sb.from('vendor_ledger').update({opening:num(a.value)}).eq('vendor_id',v.vendor_id);if(error){toast('실패: '+error.message);return}p.close();toast('저장했습니다.');reload()}}}
+
 function viewSettings(m){
   const a=el('div',{className:'card'});
   a.innerHTML=`<h2>로그인</h2><p class="mini" id="ast">${session?('✅ '+esc(session.user.email)+' · '+(role==='admin'?'관리자':role==='manager'?'매니저':'권한 없음')):'미로그인'}</p>
