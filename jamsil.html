@@ -90,7 +90,7 @@ table.sum td,table.sum th{padding:8px 4px;font-size:14px}table.sum tr.sumtot td{
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script>
 /* ===== 잠실 재고관리 앱 v20 (역할: 관리자 / 매니저) ===== */
-const APP_VER='v34 (날짜 칸 넘침 고침)';
+const APP_VER='v35 (자동 새 버전, 매출 날짜 앞뒤 이동)';
 const isTouch=('ontouchstart' in window)||navigator.maxTouchPoints>0;
 const LS={get:(k,d)=>{try{return JSON.parse(localStorage.getItem('inv_'+k))??d}catch(e){return d}},set:(k,v)=>{try{localStorage.setItem('inv_'+k,JSON.stringify(v))}catch(e){}}};
 const DEF_URL='https://pmomcwgtvcwqgdcgtvsh.supabase.co';
@@ -1076,6 +1076,7 @@ function viewSalesRev(m){if(role!=='admin'){m.appendChild(infoCard('<p class="mu
   c.innerHTML=`<div class="chips" id="seg" style="margin-bottom:0">
       ${['오늘','이번주','이번달','사용자설정'].map(p=>`<span class="chip ${p===srPreset?'on':''}" data-p="${p}">${p}</span>`).join('')}
     </div>
+    <div style="display:flex;align-items:center;gap:8px;margin-top:10px"><button class="iconbtn" id="pv" aria-label="이전">◀</button><div id="rng" style="flex:1;text-align:center;font-weight:700;font-size:15px"></div><button class="iconbtn" id="nx" aria-label="다음">▶</button></div>
     <div id="custom" style="display:${srPreset==='사용자설정'?'block':'none'}">
       <div class="row"><div><label>시작</label><input type="date" id="cf" value="${srCF}"></div><div><label>끝</label><input type="date" id="ct" value="${srCT}"></div></div>
     </div>
@@ -1091,7 +1092,21 @@ function viewSalesRev(m){if(role!=='admin'){m.appendChild(infoCard('<p class="mu
   $('#cf',c).onchange=e=>{srCF=e.target.value;LS.set('srcf',srCF);draw()};
   $('#ct',c).onchange=e=>{srCT=e.target.value;LS.set('srct',srCT);draw()};
   let t=null;$('#sq',c).oninput=e=>{srQ=e.target.value;clearTimeout(t);t=setTimeout(draw,300)};
-  async function draw(){
+  // ◀ ▶ : 지금 보는 기간만큼 앞뒤로 (하루 → 하루, 한 주 → 7일, 한 달 → 한 달)
+  const DAY=86400000,iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+  const cur=()=>{const r=srRange();const a=new Date(r.from.slice(0,10)+'T00:00:00'),b=new Date(new Date(r.to.slice(0,10)+'T00:00:00').getTime()-DAY);return [a,b]};
+  const wk=['일','월','화','수','목','금','토'],lab=d=>(d.getMonth()+1)+'/'+d.getDate()+' ('+wk[d.getDay()]+')';
+  function head(){const [a,b]=cur(),td=today();$('#rng',c).textContent=iso(a)===iso(b)?lab(a)+(iso(a)===td?' · 오늘':''):lab(a)+' ~ '+lab(b);$('#nx',c).disabled=iso(b)>=td;$('#nx',c).style.opacity=iso(b)>=td?.35:1}
+  function shift(dir){let [a,b]=cur();const full=a.getDate()===1&&(srPreset==='이번달'||new Date(b.getTime()+DAY).getDate()===1)&&a.getMonth()===b.getMonth();
+    if(full){a=new Date(a.getFullYear(),a.getMonth()+dir,1);b=new Date(a.getFullYear(),a.getMonth()+1,0)}
+    else if(a.getDay()===1&&(srPreset==='이번주'||Math.round((b-a)/DAY)===6)){a=new Date(a.getFullYear(),a.getMonth(),a.getDate()+dir*7);b=new Date(a.getFullYear(),a.getMonth(),a.getDate()+6)}
+    else{const n=Math.round((b-a)/DAY)+1;a=new Date(a.getFullYear(),a.getMonth(),a.getDate()+dir*n);b=new Date(b.getFullYear(),b.getMonth(),b.getDate()+dir*n)}
+    const td=today();if(iso(a)>td)return;if(iso(b)>td)b=new Date(td+'T00:00:00');
+    const n0=new Date(),wd=(n0.getDay()+6)%7;if(iso(b)===td&&iso(a)===iso(new Date(n0.getFullYear(),n0.getMonth(),n0.getDate()-wd))&&wd>0){srPreset='이번주';LS.set('srp',srPreset);$('#custom',c).style.display='none';seg.querySelectorAll('.chip').forEach(x=>x.classList.toggle('on',x.dataset.p===srPreset));draw();return}
+    if(iso(a)===td&&iso(b)===td)srPreset='오늘';else{srPreset='사용자설정';srCF=iso(a);srCT=iso(b);LS.set('srcf',srCF);LS.set('srct',srCT);$('#cf',c).value=srCF;$('#ct',c).value=srCT}
+    LS.set('srp',srPreset);$('#custom',c).style.display=srPreset==='사용자설정'?'block':'none';seg.querySelectorAll('.chip').forEach(x=>x.classList.toggle('on',x.dataset.p===srPreset));draw()}
+  $('#pv',c).onclick=()=>shift(-1);$('#nx',c).onclick=()=>shift(1);
+  async function draw(){head();
     const {from,to}=srRange();const q=(srQ||'').trim();
     const sum=$('#sum',c),log=$('#log',c);if(!sum||!log)return;
     sum.innerHTML='';log.innerHTML='<p class="mini">불러오는 중...</p>';
@@ -1135,9 +1150,7 @@ function viewSettings(m){
   a.innerHTML=`<h2>로그인 <span class="mini">· 계정 자리 ${slot}</span></h2><p class="mini">오른쪽 위 ⇄ 버튼으로 두 계정 자리를 오갈 수 있습니다. 자리마다 한 번만 로그인하면 됩니다.</p><p class="mini" id="ast">${session?('✅ '+esc(session.user.email)+' · '+(role==='admin'?'관리자':role==='manager'?'매니저':'권한 없음')):'미로그인'}</p>
     ${session?'<button class="btn gray" id="out">로그아웃</button>':`<label>이메일</label><input id="ae" autocomplete="username"><label>비밀번호</label><input id="ap" type="password" autocomplete="current-password"><button class="btn" id="in" style="margin-top:10px">로그인</button>`}`;m.appendChild(a);
   const c=el('div',{className:'card'});
-  c.innerHTML=`<h2>서버</h2><label>Project URL</label><input id="su" value="${esc(LS.get('sb_url','')||DEF_URL)}"><label>publishable key</label><input id="sk" value="${esc(LS.get('sb_key','')||DEF_KEY)}"><button class="btn gray" id="ssave" style="margin-top:10px">서버 저장</button>
-    <p class="mini" style="margin-top:12px">${APP_VER}</p><button class="btn gray" id="reload" style="margin-top:6px">새 버전 불러오기</button>`;m.appendChild(c);
-  $('#ssave').onclick=async()=>{LS.set('sb_url',$('#su').value.trim());LS.set('sb_key',$('#sk').value.trim());connectSB();await refreshSession();await loadVendors();render();toast('서버 저장')};
+  c.innerHTML=`<h2>앱 버전</h2><p class="mini">${APP_VER}</p><p class="mini">새 버전이 올라오면 자동으로 바뀝니다. 입력 중일 때는 위에 알림 띠만 뜹니다.</p><button class="btn gray" id="reload" style="margin-top:6px">지금 새 버전 불러오기</button>`;m.appendChild(c);
   $('#reload').onclick=()=>{location.href=location.pathname+'?t='+Date.now()};
   if($('#in'))$('#in').onclick=async()=>{if(!sb){toast('먼저 서버 저장');return}const {error}=await sb.auth.signInWithPassword({email:$('#ae').value.trim(),password:$('#ap').value});if(error){$('#ast').textContent='로그인 실패: '+error.message;return}await refreshSession();await loadVendors();tab='';render();toast('로그인 완료')};
   if($('#out'))$('#out').onclick=async()=>{await sb.auth.signOut();session=null;role=null;render();toast('로그아웃')}}
@@ -1148,6 +1161,19 @@ $('#swap').onclick=async()=>{if(!leaveOk())return;slot=slot===2?1:2;LS.set('slot
   curPid=null;curDraft=null;curDone=null;curRet=null;curLv=null;cntPid=null;retReset();retMode='';tab='';await refreshSession();await loadVendors();render();
   toast(session?((role==='admin'?'관리자':role==='manager'?'매니저':'권한 없음')+' 화면으로 바꿨습니다.'):'이 자리에 쓸 계정으로 한 번만 로그인해 주세요.')};
 $('#gear').onclick=()=>{if(!leaveOk())return;tab=(tab==='설정')?'':'설정';curPid=null;curDraft=null;render()};
+/* ---- 새 버전 자동 확인: 열 때 / 화면으로 돌아올 때 / 5분마다 ---- */
+let updLast=0;
+function updBar(ver){if($('#updbar'))return;const b=el('div',{id:'updbar',style:'position:fixed;left:0;right:0;top:0;z-index:95;background:#1d2b4a;border-bottom:1px solid var(--accent);color:#cfe0ff;padding:8px 12px;font-size:13px;display:flex;align-items:center;gap:8px'});
+  b.innerHTML='<span style="flex:1">새 버전이 있습니다. 입력을 마친 뒤 불러와 주세요.</span><button class="iconbtn" style="padding:5px 10px;font-size:13px">불러오기</button>';
+  b.querySelector('button').onclick=()=>{if(formDirty&&!confirm('입력하던 내용이 사라집니다. 불러올까요?'))return;location.replace(location.pathname+'?t='+Date.now())};document.body.appendChild(b)}
+async function checkUpdate(){if(Date.now()-updLast<60000)return;updLast=Date.now();
+  try{const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'});if(!r.ok)return;const t=await r.text();const m=t.match(/const APP_VER='([^']*)'/);if(!m||m[1]===APP_VER)return;
+    let tried='';try{tried=sessionStorage.getItem('upd_try')||''}catch(e){}
+    const busy=formDirty||!!document.querySelector('.ov')||(typeof capShots!=='undefined'&&capShots.length>0);
+    if(busy||tried===m[1]){updBar(m[1]);return}
+    try{sessionStorage.setItem('upd_try',m[1])}catch(e){}
+    location.replace(location.pathname+'?t='+Date.now())}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkUpdate()});setInterval(()=>{if(!document.hidden)checkUpdate()},300000);setTimeout(checkUpdate,3000);
 (async function boot(){connectSB();await refreshSession();await loadVendors();render();
   setInterval(()=>{if(!session||!role||document.hidden)return;refreshBell();retryPending();if(tab==='촬영')drawCap();if(tab==='사입'&&!formDirty&&viewBuy.refill)viewBuy.refill()},8000)})();
 </script></body></html>
