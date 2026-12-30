@@ -90,7 +90,7 @@ table.sum td,table.sum th{padding:8px 4px;font-size:14px}table.sum tr.sumtot td{
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script>
 /* ===== 잠실 재고관리 앱 v20 (역할: 관리자 / 매니저) ===== */
-const APP_VER='v35 (자동 새 버전, 매출 날짜 앞뒤 이동)';
+const APP_VER='v36 (거래처 추가·별칭, 결제 빠른 입력, 품목 사입 이력)';
 const isTouch=('ontouchstart' in window)||navigator.maxTouchPoints>0;
 const LS={get:(k,d)=>{try{return JSON.parse(localStorage.getItem('inv_'+k))??d}catch(e){return d}},set:(k,v)=>{try{localStorage.setItem('inv_'+k,JSON.stringify(v))}catch(e){}}};
 const DEF_URL='https://pmomcwgtvcwqgdcgtvsh.supabase.co';
@@ -958,30 +958,77 @@ function retDetail(parent,d,withBack,reload){parent.innerHTML='';const c=el('div
     x.onclick=()=>ask('반품을 취소할까요?',`<p class="mini">${retSum(d)}</p><div class="warnbox">재고가 다시 늘어납니다.${d.status==='approved'?' 장부에 올린 반품 금액도 빠집니다.':''}</div>`,'반품 취소','bad',()=>sb.rpc('return_cancel',{p_id:d.id}))}}
 
 /* ---- 장부 (관리자): 거래처별 남은 금액, 원장, 결제 입력 ---- */
-let curLv=LS.get('lv',null),lvRange=LS.get('lv_range','month'),lvFrom='',lvTo='',lvHidden=false,lvQ='';
+let lvMode=LS.get('lv_mode','vendor')==='item'?'item':'vendor',ihQ='',ihPid=null;let curLv=LS.get('lv',null),lvRange=LS.get('lv_range','month'),lvFrom='',lvTo='',lvHidden=false,lvQ='';
 function lvDates(){const iso=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;const n=new Date();
   if(lvRange==='all')return ['0000-01-01','9999-12-31'];if(lvRange==='custom')return [lvFrom||today(),lvTo||lvFrom||today()];
   if(lvRange==='prev')return [iso(new Date(n.getFullYear(),n.getMonth()-1,1)),iso(new Date(n.getFullYear(),n.getMonth(),0))];
   if(lvRange==='3m')return [iso(new Date(n.getFullYear(),n.getMonth()-2,1)),iso(n)];return [iso(new Date(n.getFullYear(),n.getMonth(),1)),iso(n)]}
+/* ---- 거래처 별칭: 장기에 찍히는 이름 → 우리 거래처 ---- */
+function aliasPopup(v){const p=popup(`<div style="display:flex;align-items:center"><h3 style="flex:1;margin:0">거래처 별칭 <span class="mini">· ${esc(v.vendor)}</span></h3><button class="iconbtn" id="x">✕</button></div>
+    <p class="mini">장기에 다른 이름으로 찍혀도 이 거래처로 잡히게 합니다. 예: 제일헬스사이언스 → 제일헬스케어</p><div id="al" style="margin:8px 0"></div>
+    <div style="display:flex;gap:6px"><input id="an" placeholder="장기에 찍히는 이름" style="flex:1"><button class="iconbtn" id="add" style="background:var(--accent);border-color:var(--accent);color:#fff">추가</button></div>`,420);
+  $('#x',p.card).onclick=p.close;
+  async function draw(){const {data,error}=await sb.from('vendor_alias').select('alias').eq('vendor_id',v.vendor_id).order('alias');const box=$('#al',p.card);if(!box)return;
+    if(error){box.innerHTML='<p class="warnbox">불러오기 실패: '+esc(error.message)+'</p>';return}
+    box.innerHTML=(data||[]).length?'':'<p class="mini">등록된 별칭이 없습니다.</p>';
+    (data||[]).forEach(a=>{const r=el('div',{className:'pv'});r.innerHTML=`<span>${esc(a.alias)}</span><button class="minus" style="width:36px;height:32px">×</button>`;
+      r.querySelector('button').onclick=async()=>{const {error}=await sb.from('vendor_alias').delete().eq('alias',a.alias).eq('vendor_id',v.vendor_id);if(error){toast('실패: '+error.message);return}draw()};box.appendChild(r)})}
+  $('#add',p.card).onclick=async()=>{const n=$('#an',p.card).value.trim();if(!n){toast('이름을 넣어 주세요.');return}
+    const {data,error}=await sb.rpc('vendor_alias_set',{p_alias:n,p_vendor_id:v.vendor_id});if(error){toast('실패: '+error.message);return}
+    $('#an',p.card).value='';if(data&&data!==v.vendor)toast('다른 거래처('+data+')에 있던 별칭을 이 거래처로 옮겼습니다.');draw()};
+  draw()}
+/* ---- 품목 사입 이력: 이름으로 찾아 거래처·날짜·단가를 한 번에 ---- */
+function viewItemHist(m){const two=window.innerWidth>=900;let L,R;if(two){const w=el('div',{className:'ml'});L=el('div',{className:'card stick'});R=el('div',{className:'stick'});w.append(L,R);m.appendChild(w)}else{L=el('div',{className:'card'});R=el('div');m.append(L,R)}
+  L.innerHTML=`<h2>품목 사입 이력</h2><input id="iq" placeholder="상품명 또는 바코드" value="${esc(ihQ)}"><div id="il" style="margin-top:8px"><p class="mini">검색어를 입력하세요.</p></div>`;let t=null;
+  async function hist(){if(!ihPid){R.innerHTML=two?'<div class="card"><p class="mut">왼쪽에서 상품을 고르세요.</p></div>':'';return}
+    R.innerHTML='<div class="card"><p class="mini">불러오는 중...</p></div>';
+    const [{data:p},{data:bcs}]=await Promise.all([sb.from('products').select('id,name,maker').eq('id',ihPid).maybeSingle(),sb.from('barcodes').select('id,unit_name,pack_qty,is_rep,cost_price').eq('product_id',ihPid)]);
+    const ids=(bcs||[]).map(b=>b.id),B={};(bcs||[]).forEach(b=>B[b.id]=b);
+    const {data:rows}=ids.length?await sb.from('buys').select('*').in('barcode_id',ids).order('date',{ascending:false}).order('created_at',{ascending:false}).limit(500):{data:[]};
+    if(!R.isConnected)return;const c=el('div',{className:'card'});R.innerHTML='';R.appendChild(c);const rs=rows||[];
+    const tq=rs.reduce((a,r)=>a+num(r.qty),0),ta=rs.reduce((a,r)=>a+num(r.qty)*num(r.cost_price),0);
+    c.innerHTML=`<div class="bhead" style="align-items:center"><h2 style="margin:0">${esc(p?p.name:'')}</h2>${p&&p.maker?`<span class="tag">${esc(p.maker)}</span>`:''}<span class="mini" style="margin-left:auto">${rs.length}건 · ${won(tq)}개 · ${won(ta)}원</span></div>
+      ${rs.length?`<div style="overflow-x:auto"><table class="pt"><tr><th style="text-align:left">일자</th><th style="text-align:left">거래처</th><th style="text-align:left">포장</th><th>개수</th><th>사입가</th><th>금액</th></tr>
+      ${rs.map((r,i)=>{const b=B[r.barcode_id]||{};const prev=rs.slice(i+1).find(x=>x.barcode_id===r.barcode_id);const ch=prev&&num(prev.cost_price)!==num(r.cost_price);
+        return `<tr data-i="${i}" style="${r.batch_id?'cursor:pointer':''}"><td style="text-align:left;white-space:nowrap">${esc(r.date||'')}</td><td style="text-align:left">${esc(r.vendor||'')}</td><td style="text-align:left">${esc(unitOf(b)||'낱개')}${b.is_rep?'<span class="rep">대표</span>':''}</td><td>${num(r.qty)}</td><td${ch?` style="color:${YEL}"`:''}>${won(r.cost_price)}${ch?(num(r.cost_price)>num(prev.cost_price)?' ▲':' ▼'):''}</td><td>${won(num(r.qty)*num(r.cost_price))}</td></tr>`}).join('')}</table></div>
+      <div class="mini" style="margin-top:8px">줄을 누르면 그 장기가 열립니다. 사입가가 바로 전과 달라진 줄은 노란색입니다.</div>`:'<p class="mini" style="margin-top:8px">사입 기록이 없습니다.</p>'}`;
+    c.querySelectorAll('tr[data-i]').forEach(tr=>tr.onclick=()=>{const r=rs[+tr.dataset.i];if(r.batch_id)batchPopup(r.batch_id)})}
+  async function list(){const box=$('#il',L);if(!ihQ.trim()){box.innerHTML='<p class="mini">검색어를 입력하세요.</p>';return}const ps=(await searchProducts(ihQ)).slice(0,40);if(!box.isConnected)return;box.innerHTML='';
+    if(!ps.length){box.innerHTML='<p class="mini">찾는 상품이 없습니다.</p>';return}
+    ps.forEach(p=>{const r=el('div',{className:'vrow',style:p.id===ihPid?'background:#17233d':''});r.innerHTML=`<div style="flex:1;min-width:0"><b>${esc(p.name)}</b>${p.maker?` <span class="tag">${esc(p.maker)}</span>`:''}</div>`;
+      r.onclick=()=>{ihPid=p.id;list();hist();if(!two)R.scrollIntoView({behavior:'smooth'})};box.appendChild(r)})}
+  $('#iq',L).oninput=e=>{ihQ=e.target.value;clearTimeout(t);t=setTimeout(list,250)};if(ihQ)list();hist()}
+
 function payPopup(vendor,e,after){const p=popup(`<h3>${e?'결제 수정':'결제 입력'} <span class="mini">· ${esc(vendor)}</span></h3>
   <label>날짜</label><input type="date" id="d" value="${e?esc(e.date||today()):today()}"><label>금액</label><input id="a" inputmode="numeric" value="${e?won(e.amount):''}" placeholder="0">
+  <div class="chips" style="margin:8px 0 0">${[[1000000,'+100만'],[100000,'+10만'],[50000,'+5만'],[10000,'+1만'],[0,'초기화']].map(x=>`<span class="chip" data-add="${x[0]}">${x[1]}</span>`).join('')}</div>
   <label>메모 (선택)</label><input id="n" value="${e?esc(e.note||''):''}" placeholder="예: 계좌이체">
   <div class="row" style="margin-top:14px"><button class="btn" id="ok">저장</button><button class="btn gray" id="no">취소</button></div>${e?'<button class="btn bad" id="del" style="margin-top:8px">이 결제 삭제</button>':''}`,360);
   const a=$('#a',p.card);a.oninput=()=>{const v=num(a.value);a.value=v?won(v):''};$('#no',p.card).onclick=p.close;
+  p.card.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>{const k=+b.dataset.add;const v=k?num(a.value)+k:0;a.value=v?won(v):''});
   $('#ok',p.card).onclick=async()=>{const amt=num(a.value),dt=$('#d',p.card).value;if(!dt){toast('날짜를 골라 주세요.');return}if(amt<=0){toast('금액을 넣어 주세요.');return}
     const row={vendor,date:dt,kind:'pay',item_name:'결제',amount:amt,note:$('#n',p.card).value.trim()||null};
     const r=e?await sb.from('ledger_entries').update(row).eq('id',e.id):await sb.from('ledger_entries').insert(row);if(r.error){toast('실패: '+r.error.message);return}p.close();toast('저장했습니다.');after()};
   if(e)$('#del',p.card).onclick=async()=>{if(!confirm('이 결제 기록을 삭제할까요?'))return;const {error}=await sb.from('ledger_entries').delete().eq('id',e.id).eq('kind','pay');if(error){toast('실패: '+error.message);return}p.close();toast('삭제했습니다.');after()}}
 async function viewLedger(m){if(role!=='admin'){m.appendChild(infoCard('<p class="mut">관리자만 볼 수 있습니다.</p>'));return}
+  const mode=el('div',{className:'chips'});mode.innerHTML=`<span class="chip ${lvMode==='vendor'?'on':''}" data-m="vendor">거래처 원장</span><span class="chip ${lvMode==='item'?'on':''}" data-m="item">품목 사입 이력</span>`;m.appendChild(mode);
+  mode.querySelectorAll('.chip').forEach(x=>x.onclick=()=>{if(lvMode===x.dataset.m)return;lvMode=x.dataset.m;LS.set('lv_mode',lvMode);render()});
+  if(lvMode==='item'){viewItemHist(m);return}
   const two=window.innerWidth>=900;let L,R=null;if(two){const w=el('div',{className:'ml'});L=el('div',{className:'card stick',style:'padding:0'});R=el('div',{className:'stick'});w.append(L,R);m.appendChild(w)}else{L=el('div',{className:'card',style:'padding:0'});m.appendChild(L)}
   const {data,error}=await sb.from('vendor_balance').select('*');if(!L.isConnected)return;if(error){L.innerHTML='<p class="warnbox" style="margin:12px">불러오기 실패: '+esc(error.message)+'</p>';return}
   const all=(data||[]).sort((a,b)=>(num(a.sort)-num(b.sort))||String(a.vendor).localeCompare(String(b.vendor),'ko'));
   const reload=()=>render();
   if(!two&&curLv){const v=all.find(x=>x.vendor_id===curLv);if(v){L.style.padding='14px';ledgerDetail(L,v,true,reload);return}curLv=null}
   const shown=all.filter(v=>lvHidden||!v.hidden);const total=all.filter(v=>!v.hidden).reduce((a,v)=>a+num(v.balance),0);
-  L.innerHTML=`<div class="vrow" style="cursor:default"><div style="flex:1"><span class="mini">전체 미지급</span><div style="font-size:22px;font-weight:700">${won(total)}</div></div><button class="iconbtn" id="hid">${lvHidden?'숨김 감추기':'숨김 보기'}</button></div>
+  L.innerHTML=`<div class="vrow" style="cursor:default"><div style="flex:1"><span class="mini">전체 미지급</span><div style="font-size:22px;font-weight:700">${won(total)}</div></div><span style="display:flex;flex-direction:column;gap:6px"><button class="iconbtn" id="addv" style="padding:6px 10px;font-size:13px">+ 거래처</button><button class="iconbtn" id="hid" style="padding:6px 10px;font-size:13px">${lvHidden?'숨김 감추기':'숨김 보기'}</button></span></div>
     <div style="padding:8px 12px;border-bottom:1px solid var(--line)"><input id="lq" placeholder="거래처 검색" value="${esc(lvQ)}"></div><div id="ll"></div>`;
   $('#hid',L).onclick=()=>{lvHidden=!lvHidden;render()};
+  $('#addv',L).onclick=()=>{const p=popup(`<h3>거래처 추가</h3><label>거래처 이름</label><input id="n" placeholder="예: 한풍제약"><label>기초 잔액 <span class="mini">(지금까지 남아 있는 미지급)</span></label><input id="a" inputmode="numeric" value="0">
+      <div class="row" style="margin-top:14px"><button class="btn" id="ok">추가</button><button class="btn gray" id="no">취소</button></div>`,360);
+    const a=$('#a',p.card);a.oninput=()=>{const neg=a.value.trim().startsWith('-');const n=Math.abs(num(a.value));a.value=(neg?'-':'')+(n?won(n):'')};$('#no',p.card).onclick=p.close;
+    $('#ok',p.card).onclick=async()=>{const name=$('#n',p.card).value.trim();if(!name){toast('거래처 이름을 넣어 주세요.');return}
+      const {data,error}=await sb.rpc('vendor_add',{p_name:name,p_opening:num(a.value)});if(error){toast('실패: '+error.message);return}
+      p.close();await loadVendors();curLv=data;LS.set('lv',curLv);toast('거래처를 추가했습니다.');render()}};
   function drawList(){const box=$('#ll',L);box.innerHTML='';const q=lvQ.trim();const list=shown.filter(v=>!q||String(v.vendor).includes(q));
     if(!list.length){box.innerHTML='<p class="mini" style="padding:12px">거래처가 없습니다.</p>';return}
     list.forEach(v=>{const r=el('div',{className:'vrow',style:(two&&v.vendor_id===curLv?'background:#17233d;':'')+(v.hidden?'opacity:.5':'')});
@@ -1005,7 +1052,7 @@ async function ledgerDetail(parent,v,withBack,reload){parent.innerHTML='';const 
   const chips=[['month','이번달'],['prev','지난달'],['3m','3개월'],['all','전체'],['custom','날짜 지정']];
   let h=`${withBack?'<button class="iconbtn" id="bk" style="margin-bottom:10px">← 거래처 목록</button>':''}
     <div class="bhead" style="align-items:center"><h2 style="margin:0">${esc(v.vendor)}</h2><span class="mini">남은 금액</span><b style="font-size:18px">${won(v.balance)}</b>
-    <span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap"><button class="iconbtn" id="pay" style="background:var(--accent);border-color:var(--accent);color:#fff">+ 결제 입력</button><button class="iconbtn" id="open">기초 잔액</button><button class="iconbtn" id="hide">${v.hidden?'숨김 풀기':'숨기기'}</button></span></div>
+    <span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap"><button class="iconbtn" id="pay" style="background:var(--accent);border-color:var(--accent);color:#fff">+ 결제 입력</button><button class="iconbtn" id="open">기초 잔액</button><button class="iconbtn" id="alias">별칭</button><button class="iconbtn" id="hide">${v.hidden?'숨김 풀기':'숨기기'}</button></span></div>
     <div class="chips" style="margin-top:10px">${chips.map(x=>`<span class="chip ${lvRange===x[0]?'on':''}" data-r="${x[0]}">${x[1]}</span>`).join('')}</div>
     ${lvRange==='custom'?`<div class="row" style="margin-bottom:10px"><input type="date" id="f" value="${esc(f)}"><input type="date" id="t" value="${esc(t)}"></div>`:''}
     <div style="overflow-x:auto"><table class="pt"><tr><th style="text-align:left">날짜</th><th style="text-align:left">구분</th><th style="text-align:left">내용</th><th>사입(+)</th><th>반품·결제(−)</th><th>잔액</th></tr>
@@ -1030,6 +1077,7 @@ async function ledgerDetail(parent,v,withBack,reload){parent.innerHTML='';const 
   c.querySelectorAll('[data-cs]').forEach(x=>x.onclick=async()=>{const i=+x.dataset.cs,r=retOf(rows[i].e),inp=c.querySelector(`[data-c="${i}"]`);const raw=inp.value.trim();
     const {error}=await sb.rpc('return_confirm',{p_id:r.id,p_amount:raw===''?null:num(raw)});if(error){toast('실패: '+error.message);return}toast(raw===''?'우리 계산 금액으로 되돌렸습니다.':'거래처 확정 금액을 반영했습니다.');reload()});
   $('#pay',c).onclick=()=>payPopup(v.vendor,null,reload);
+  $('#alias',c).onclick=()=>aliasPopup(v);
   $('#hide',c).onclick=async()=>{const {error}=await sb.from('vendor_ledger').update({hidden:!v.hidden}).eq('vendor_id',v.vendor_id);if(error){toast('실패: '+error.message);return}reload()};
   $('#open',c).onclick=()=>{const p=popup(`<h3>기초 잔액 <span class="mini">· ${esc(v.vendor)}</span></h3><p class="mini">앱을 쓰기 전부터 남아 있던 미지급 금액입니다.</p><input id="a" inputmode="numeric" value="${won(v.opening)}">
     <div class="row" style="margin-top:12px"><button class="btn" id="ok">저장</button><button class="btn gray" id="no">취소</button></div>`,340);const a=$('#a',p.card);a.oninput=()=>{const neg=a.value.trim().startsWith('-');const n=Math.abs(num(a.value));a.value=(neg?'-':'')+(n?won(n):'')};
