@@ -59,6 +59,7 @@ table.dt th:not(:first-child),table.dt td:not(:first-child){padding-left:12px}
 <nav id="nav"></nav><main id="main"></main><div class="toast" id="toast"></div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script>
+const APP_VER='v16 (자동 새 버전, 매출 날짜 앞뒤 이동)';
 const DEF_URL='https://iyrrkinpivjeumsquhqj.supabase.co';
 const DEF_KEY='sb_publishable_VCbOgzVbf2yyrv0KDdn0Dg_83tuki0h';
 const LS={get:(k,d)=>{try{return JSON.parse(localStorage.getItem('pos2_'+k))??d}catch(e){return d}},set:(k,v)=>localStorage.setItem('pos2_'+k,JSON.stringify(v))};
@@ -364,12 +365,21 @@ function viewSettings(m){
   const c=el('div',{className:'card'});
   c.innerHTML=`<h2>로그인</h2><p class="mini" id="st">${session?('✅ '+session.user.email):'미로그인'}</p>
     ${session?'<button class="btn" id="out" style="background:var(--card2);border:1px solid var(--line)">로그아웃</button>':`<label>이메일</label><input id="ae"><label>비밀번호</label><input id="ap" type="password"><button class="btn" id="in" style="margin-top:10px">로그인</button>`}
-    <p class="mini" style="margin-top:12px">서버: ${esc((LS.get('sb_url','')||DEF_URL).replace('https://',''))} · v15 (매출 날짜 ◀ ▶)</p>`;m.appendChild(c);
+    <p class="mini" style="margin-top:12px">서버: ${esc((LS.get('sb_url','')||DEF_URL).replace('https://',''))} · ${APP_VER}</p><p class="mini">새 버전이 올라오면 자동으로 바뀝니다.</p>`;m.appendChild(c);
   if($('#in'))$('#in').onclick=async()=>{const {error}=await sb.auth.signInWithPassword({email:$('#ae').value.trim(),password:$('#ap').value});
     if(error){$('#st').textContent='로그인 실패: '+error.message;return}await refreshSession();render();toast('로그인됨')};
   if($('#out'))$('#out').onclick=async()=>{await sb.auth.signOut();session=null;render();toast('로그아웃')}}
 
 $('#refresh').onclick=()=>{location.href=location.pathname+'?t='+Date.now()};
+/* ---- 새 버전 자동 확인: 열 때 / 화면으로 돌아올 때 / 5분마다. 상세 창이 열려 있거나 검색어를 치는 중이면 다음 확인 때로 미룸 ---- */
+let updLast=0;
+async function checkUpdate(){if(Date.now()-updLast<60000)return;updLast=Date.now();
+  try{const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'});if(!r.ok)return;const t=await r.text();const m=t.match(/const APP_VER='([^']*)'/);if(!m||m[1]===APP_VER)return;
+    const ae=document.activeElement;if(document.querySelector('.ov')||(ae&&/^(INPUT|TEXTAREA)$/.test(ae.tagName))){updLast=0;return}
+    let tried='';try{tried=sessionStorage.getItem('upd_try')||''}catch(e){}
+    if(tried===m[1])return;try{sessionStorage.setItem('upd_try',m[1])}catch(e){}
+    location.replace(location.pathname+'?t='+Date.now())}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkUpdate()});setInterval(()=>{if(!document.hidden)checkUpdate()},300000);setTimeout(checkUpdate,3000);
 $('#gear').onclick=()=>{tab='설정';curBc=null;curGrp=null;render()};
 (async function(){connectSB();await refreshSession();if(tab==='설정'&&session)tab='판매/매출';render()})();
 </script></body></html>
