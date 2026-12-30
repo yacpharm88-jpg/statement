@@ -285,6 +285,7 @@ function viewSalesRev(m){
   c.innerHTML=`<div class="seg" id="seg">
       ${['오늘','이번주','이번달','사용자설정'].map(p=>`<button data-p="${p}" class="${p===srPreset?'on':''}">${p}</button>`).join('')}
     </div>
+    <div style="display:flex;align-items:center;gap:8px;margin-top:10px"><button class="iconbtn" id="pv" aria-label="이전">◀</button><div id="rng" style="flex:1;text-align:center;font-weight:700;font-size:15px"></div><button class="iconbtn" id="nx" aria-label="다음">▶</button></div>
     <div id="custom" style="display:${srPreset==='사용자설정'?'block':'none'}">
       <div class="row2"><div><label>시작</label><input type="date" id="cf" value="${srCF}"></div><div><label>끝</label><input type="date" id="ct" value="${srCT}"></div></div>
     </div>
@@ -300,7 +301,25 @@ function viewSalesRev(m){
   $('#cf',c).onchange=e=>{srCF=e.target.value;LS.set('srcf',srCF);draw();};
   $('#ct',c).onchange=e=>{srCT=e.target.value;LS.set('srct',srCT);draw();};
   let t=null;$('#sq',c).oninput=e=>{srQ=e.target.value;clearTimeout(t);t=setTimeout(draw,300);};
-  async function draw(){
+  // ◀ ▶ : 지금 보는 기간만큼 앞뒤로 (하루 → 하루, 한 주 → 한 주, 한 달 → 한 달)
+  const DAY=86400000,iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+  const tdy=()=>iso(new Date());
+  const cur=()=>{const r=srRange();const a=new Date(r.from.slice(0,10)+'T00:00:00'),b=new Date(new Date(r.to.slice(0,10)+'T00:00:00').getTime()-DAY);return [a,b]};
+  const wk=['일','월','화','수','목','금','토'],lab=d=>(d.getMonth()+1)+'/'+d.getDate()+' ('+wk[d.getDay()]+')';
+  const setSeg=()=>{LS.set('srp',srPreset);$('#custom',c).style.display=srPreset==='사용자설정'?'block':'none';seg.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x.dataset.p===srPreset))};
+  function head(){const [a,b]=cur(),td=tdy();$('#rng',c).textContent=iso(a)===iso(b)?lab(a)+(iso(a)===td?' · 오늘':''):lab(a)+' ~ '+lab(b);$('#nx',c).disabled=iso(b)>=td;$('#nx',c).style.opacity=iso(b)>=td?.35:1}
+  function shift(dir){let [a,b]=cur();const full=a.getDate()===1&&(srPreset==='이번달'||new Date(b.getTime()+DAY).getDate()===1)&&a.getMonth()===b.getMonth();
+    if(full){a=new Date(a.getFullYear(),a.getMonth()+dir,1);b=new Date(a.getFullYear(),a.getMonth()+1,0)}
+    else if(a.getDay()===1&&(srPreset==='이번주'||Math.round((b-a)/DAY)===6)){a=new Date(a.getFullYear(),a.getMonth(),a.getDate()+dir*7);b=new Date(a.getFullYear(),a.getMonth(),a.getDate()+6)}
+    else{const n=Math.round((b-a)/DAY)+1;a=new Date(a.getFullYear(),a.getMonth(),a.getDate()+dir*n);b=new Date(b.getFullYear(),b.getMonth(),b.getDate()+dir*n)}
+    const td=tdy();if(iso(a)>td)return;if(iso(b)>td)b=new Date(td+'T00:00:00');
+    const n0=new Date(),wd=(n0.getDay()+6)%7;
+    if(iso(a)===td&&iso(b)===td)srPreset='오늘';
+    else if(wd>0&&iso(b)===td&&iso(a)===iso(new Date(n0.getFullYear(),n0.getMonth(),n0.getDate()-wd)))srPreset='이번주';
+    else{srPreset='사용자설정';srCF=iso(a);srCT=iso(b);LS.set('srcf',srCF);LS.set('srct',srCT);$('#cf',c).value=srCF;$('#ct',c).value=srCT}
+    setSeg();draw()}
+  $('#pv',c).onclick=()=>shift(-1);$('#nx',c).onclick=()=>shift(1);
+  async function draw(){head();
     const {from,to}=srRange();const q=(srQ||'').trim();
     const sum=$('#sum',c),log=$('#log',c);if(!sum||!log)return;
     sum.innerHTML='';log.innerHTML='<p class="mini">불러오는 중...</p>';
@@ -345,7 +364,7 @@ function viewSettings(m){
   const c=el('div',{className:'card'});
   c.innerHTML=`<h2>로그인</h2><p class="mini" id="st">${session?('✅ '+session.user.email):'미로그인'}</p>
     ${session?'<button class="btn" id="out" style="background:var(--card2);border:1px solid var(--line)">로그아웃</button>':`<label>이메일</label><input id="ae"><label>비밀번호</label><input id="ap" type="password"><button class="btn" id="in" style="margin-top:10px">로그인</button>`}
-    <p class="mini" style="margin-top:12px">서버: ${esc((LS.get('sb_url','')||DEF_URL).replace('https://',''))} · v14 (설정 버튼·판매/매출 화면 순서)</p>`;m.appendChild(c);
+    <p class="mini" style="margin-top:12px">서버: ${esc((LS.get('sb_url','')||DEF_URL).replace('https://',''))} · v15 (매출 날짜 ◀ ▶)</p>`;m.appendChild(c);
   if($('#in'))$('#in').onclick=async()=>{const {error}=await sb.auth.signInWithPassword({email:$('#ae').value.trim(),password:$('#ap').value});
     if(error){$('#st').textContent='로그인 실패: '+error.message;return}await refreshSession();render();toast('로그인됨')};
   if($('#out'))$('#out').onclick=async()=>{await sb.auth.signOut();session=null;render();toast('로그아웃')}}
