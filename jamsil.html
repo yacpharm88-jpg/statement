@@ -90,7 +90,7 @@ table.sum td,table.sum th{padding:8px 4px;font-size:14px}table.sum tr.sumtot td{
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script>
 /* ===== 잠실 재고관리 앱 v20 (역할: 관리자 / 매니저) ===== */
-const APP_VER='v37 (유통기한 묶음에 사입가, 반품을 사입가별로)';
+const APP_VER='v38 (품목 화면 묶음에 사입가)';
 const isTouch=('ontouchstart' in window)||navigator.maxTouchPoints>0;
 const LS={get:(k,d)=>{try{return JSON.parse(localStorage.getItem('inv_'+k))??d}catch(e){return d}},set:(k,v)=>{try{localStorage.setItem('inv_'+k,JSON.stringify(v))}catch(e){}}};
 const DEF_URL='https://pmomcwgtvcwqgdcgtvsh.supabase.co';
@@ -678,7 +678,7 @@ async function loadProduct(pid){
   const {data:p}=await sb.from('products').select('*').eq('id',pid).single();
   const {data:bcs}=await sb.from('barcodes').select('*').eq('product_id',pid).order('pack_qty');
   const bids=(bcs||[]).map(b=>b.id);
-  let lots=[];if(bids.length){const {data}=await sb.from('lots').select('*').in('barcode_id',bids).order('expiry',{nullsFirst:false});lots=data||[]}
+  let lots=[];if(bids.length){const {data}=await sb.from('lots').select('*').in('barcode_id',bids).order('expiry',{nullsFirst:false}).order('gen').order('id');lots=data||[]}
   return {p,bcs:bcs||[],lots}}
 async function searchProducts(q){q=(q||'').trim();
   if(!q){const {data}=await sb.from('products').select('id,name,maker').order('name').limit(80);return data||[]}
@@ -780,19 +780,22 @@ async function productDetail(parent,pid,withBack){
       <label style="display:flex;align-items:center;gap:8px;margin-top:8px;font-size:14px;color:var(--tx)"><input type="checkbox" data-rep="${b.id}" ${b.is_rep?'checked':''} style="width:18px;height:18px;flex:0 0 18px">사입단위 (이 단위로 사입함)</label>
       <div class="row" style="margin-top:6px"><div><label>판매가</label><input type="number" value="${b.sale_price||0}" data-b="${b.id}" data-f="sale_price"></div>
         <div><label>사입가</label><input type="number" value="${b.cost_price||0}" data-b="${b.id}" data-f="cost_price"></div></div>
-      <div style="margin-top:8px"><div class="mini">로트 (유효기간·수량) · 재고합 <b>${won(totalStock)}</b></div>
+      <div style="margin-top:8px"><div class="mini">로트 (유효기간·사입가·수량) · 재고합 <b>${won(totalStock)}</b></div>
         <table><tbody data-lots="${b.id}"></tbody></table>
         <button class="iconbtn" data-laddl="${b.id}" style="margin-top:4px">+ 로트</button></div>`;
     bw.appendChild(bd);const tb=bd.querySelector(`[data-lots="${b.id}"]`);
+    if((lotsBy[b.id]||[]).length)tb.insertAdjacentHTML('beforeend','<tr><th>유효기간</th><th>사입가</th><th>수량</th><th></th></tr>');
     (lotsBy[b.id]||[]).forEach(l=>{const tr=el('tr');
-      tr.innerHTML=`<td><input type="date" value="${l.expiry||''}" data-l="${l.id}" data-lf="expiry" style="width:130px"></td>
-        <td><input type="number" value="${l.qty||0}" data-l="${l.id}" data-lf="qty" style="width:80px"></td>
-        <td><button class="iconbtn bad" data-ldel="${l.id}">×</button></td>`;tb.appendChild(tr)})});
+      const fz='font-size:clamp(12px,3.8vw,15px)',pd='style="padding:5px 2px"';
+      tr.innerHTML=`<td ${pd}><input type="date" value="${l.expiry||''}" data-l="${l.id}" data-lf="expiry" style="width:clamp(88px,29.5vw,128px);${fz}"></td>
+        <td ${pd}><input type="number" value="${l.cost??''}" data-l="${l.id}" data-lf="cost" style="width:clamp(56px,18.5vw,86px);text-align:right;${fz}"></td>
+        <td ${pd}><input type="number" value="${l.qty||0}" data-l="${l.id}" data-lf="qty" style="width:clamp(38px,12.5vw,68px);text-align:right;${fz}"></td>
+        <td ${pd}><button class="iconbtn bad" data-ldel="${l.id}" style="padding:7px 8px">×</button></td>`;tb.appendChild(tr)})});
   c.addEventListener('change',async e=>{const t=e.target;
     if(t.dataset.rep){await sb.from('barcodes').update({is_rep:false}).eq('product_id',pid);if(t.checked)await sb.from('barcodes').update({is_rep:true}).eq('id',t.dataset.rep);toast('저장');reloadDetail(parent,pid,withBack)}
     else if(t.dataset.b&&t.dataset.f){const f=t.dataset.f;let v=t.value;if(f==='pack_qty'||f==='sale_price'||f==='cost_price')v=Number(v)||0;else v=v.trim()||null;
       await sb.from('barcodes').update({[f]:v}).eq('id',t.dataset.b);toast('저장');if(f==='pack_qty'||f==='unit_name')reloadDetail(parent,pid,withBack)}
-    else if(t.dataset.l&&t.dataset.lf){const f=t.dataset.lf;let v=f==='qty'?(Number(t.value)||0):(t.value||null);
+    else if(t.dataset.l&&t.dataset.lf){const f=t.dataset.lf;let v=(f==='qty'||f==='cost')?(Number(t.value)||0):(t.value||null);
       const L0=lots.find(x=>String(x.id)===String(t.dataset.l));const bq0=L0?lots.filter(x=>x.barcode_id===L0.barcode_id).reduce((a,x)=>a+num(x.qty),0):null;
       await sb.from('lots').update({[f]:v}).eq('id',t.dataset.l);if(f==='qty'&&L0)await sb.rpc('stock_adjust_log',{p_barcode:L0.barcode_id,p_before:bq0});toast('저장');if(f==='qty')reloadDetail(parent,pid,withBack)}});
   c.addEventListener('click',async e=>{const t=e.target;
