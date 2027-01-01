@@ -142,12 +142,30 @@ table.dnt tr.mine .on-tag{border-color:#bfdbfe;color:#bfdbfe}
 .empty{border:1px dashed var(--line);border-radius:12px;padding:46px 12px;text-align:center;color:var(--mut);font-size:15px;margin-top:6px}
 .empty b{display:block;color:var(--tx);font-size:16px;margin-bottom:4px}
 .foot{flex:0 0 auto;background:#12151b;border-top:1px solid var(--line);padding:8px 12px calc(10px + env(safe-area-inset-bottom));font-size:11.5px;color:var(--mut);line-height:1.6}
+/* 설정: 연결된 PC 상태 */
+.pccard h2{display:flex;align-items:center;gap:8px}
+.pcre{margin-left:auto;width:auto;flex:0 0 auto;background:var(--card2);border:1px solid var(--line);color:var(--tx);border-radius:8px;padding:4px 10px;font-size:12px;font-weight:400;cursor:pointer}
+.pcrow{display:flex;align-items:flex-start;gap:10px;padding:10px 0;border-top:1px solid var(--line)}
+#pcbox .pcrow:first-child{border-top:0;padding-top:2px}
+#pcbox .pcrow:last-child{padding-bottom:2px}
+.pcmain{flex:1 1 auto;min-width:0}
+.pcnm{font-weight:600;font-size:15px}
+.pcnote{font-size:12px;color:var(--mut);margin-top:2px;overflow-wrap:anywhere}
+.pcnote span{white-space:nowrap}
+.pcst{flex:0 0 auto;display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;white-space:nowrap;margin-top:1px}
+.pcst i{width:11px;height:11px;border-radius:50%;background:#6b7280}
+.pcst.on{color:#60a5fa}.pcst.on i{background:#3b82f6}
+.pcst.err{color:#f87171}.pcst.err i{background:#ef4444}
+.pcst.off{color:#9ca3af}.pcst.off i{background:#6b7280}
+/* v18: 위쪽 날짜 글자 = 설정 여는 자리 (빠르게 5번) */
+#stime{position:relative;touch-action:manipulation;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#stime::after{content:'';position:absolute;top:-10px;bottom:-10px;left:-8px;right:-3px}
 </style></head><body>
-<div id="top"><header><b>종로3가역</b><span class="pill" id="stime" style="margin-left:auto;margin-right:4px"></span><button class="iconbtn" id="refresh">↻</button><button class="iconbtn" id="gear" aria-label="설정">⚙</button></header>
+<div id="top"><header><b>종로3가역</b><span class="pill" id="stime" style="margin-left:auto;margin-right:4px"></span><button class="iconbtn" id="refresh">↻</button></header>
 <nav id="nav"></nav></div><main id="main"></main><div class="toast" id="toast"></div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script>
-const APP_VER='v17 (매출정리·가격비교 탭, 조제·일반 건수)';
+const APP_VER='v18 (설정 화면에 PC 상태)';
 const DEF_URL='https://iyrrkinpivjeumsquhqj.supabase.co';
 const DEF_KEY='sb_publishable_VCbOgzVbf2yyrv0KDdn0Dg_83tuki0h';
 const LS={get:(k,d)=>{try{return JSON.parse(localStorage.getItem('pos2_'+k))??d}catch(e){return d}},set:(k,v)=>localStorage.setItem('pos2_'+k,JSON.stringify(v))};
@@ -163,15 +181,15 @@ async function refreshSession(){if(!sb)return;const {data}=await sb.auth.getSess
 async function loadStockTime(){const e=$('#stime');if(!e)return;if(!session){e.textContent='';return}
   try{const {data}=await sb.from('van_stock_snaps').select('snap_at').order('snap_at',{ascending:false}).limit(1);
     const tt=data&&data[0]&&data[0].snap_at;
-    e.textContent=tt?('재고 '+new Date(tt).toLocaleString('ko-KR',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})):'';
-  }catch(err){e.textContent=''}}
+    e.textContent=tt?('재고 '+new Date(tt).toLocaleString('ko-KR',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})):'재고 -';
+  }catch(err){e.textContent='재고 -'}}
 
 let tab=LS.get('tab','판매/매출');const TABS=['판매/매출','품목','매출정리','가격비교'];
 function buildNav(){const n=$('#nav');n.innerHTML='';TABS.forEach(t=>{const b=el('button',{textContent:t,className:t===tab?'on':''});b.onclick=()=>{tab=t;LS.set('tab',t);curBc=null;render()};n.appendChild(b)})}
 function render(){if(tab!=='설정'&&!TABS.includes(tab))tab='판매/매출';
-  document.body.classList.remove('fit');refit=null;
+  document.body.classList.remove('fit');refit=null;clearInterval(pcTimer);pcTimer=null;
   buildNav();const m=$('#main');m.innerHTML='';if(!sb)connectSB();
-  if(!session&&tab!=='설정'){m.innerHTML='<div class="card">로그인이 필요합니다. 오른쪽 위 <b>⚙</b> 설정에서 로그인하세요.</div>';return}
+  if(!session){viewSettings(m);return}
   if(session)loadStockTime();
   if(tab==='품목')viewItems(m);else if(tab==='판매/매출')viewSalesRev(m);else if(tab==='매출정리')viewMargin(m);else if(tab==='가격비교')viewPrice(m);else viewSettings(m)}
 
@@ -632,13 +650,67 @@ function viewPrice(m){
   draw()}
 
 /* ---- 설정 ---- */
+/* ---- 설정: 연결된 PC 상태 ----
+   결제 PC : 프로그램이 1분마다 보내는 신호(van_pc_status)로 판단. 3분 넘게 없으면 꺼진 것으로 봄. 신호 내용이 ERR 로 시작하면 오류.
+   재고 PC : 계속 보내는 신호가 없어서 예정된 올리기가 들어왔는지로 판단 (이름에 '재고'가 든 신호가 생기면 켜짐·꺼짐은 그 신호로 봄).
+             결제 PC 가 하나도 안 켜져 있으면 꺼진 것으로 봄. 켜져 있는데 매출정리·가격비교 자료가 밀려 있으면 오류. */
+const PC_SLOTS=[[13,0],[18,10]],PC_HAS_SNAP=true,PC_ALIVE_MS=180000,PC_KST=9*3600e3,PC_DAY=86400e3;
+const PC_LAB={on:'on line',off:'off line',err:'error'};
+var pcTimer=null;
+const pcT=v=>{const t=v?new Date(v).getTime():0;return isNaN(t)?0:t};
+const pcWhen=t=>{if(!t)return '-';const d=new Date(t+PC_KST);return (d.getUTCMonth()+1)+'/'+d.getUTCDate()+' '+String(d.getUTCHours()).padStart(2,'0')+':'+String(d.getUTCMinutes()).padStart(2,'0')};
+const pcDay=s=>{const a=String(s).slice(0,10).split('-');return (+a[1])+'/'+(+a[2])};
+function pcJudge(now,ps,S,U,D){
+  const out=[];let hb=null;
+  (ps||[]).forEach(p=>{const t=pcT(p.last_ping),alive=t>0&&now-t<=PC_ALIVE_MS,info=String(p.info||''),bad=/^\s*ERR/i.test(info);
+    const r={name:String(p.pc||'PC'),st:!alive?'off':bad?'err':'on',notes:[]};
+    if(alive&&bad)r.notes.push(info.replace(/^\s*ERR[\s:·-]*/i,'').slice(0,80)||'오류 신호');
+    r.notes.push('마지막 신호 '+pcWhen(t));
+    if(/재고/.test(r.name))hb={alive,bad,r};else out.push(r)});
+  const sAt=PC_HAS_SNAP?pcT(S):0,uAt=U?pcT(U.updated_at):0,dAt=D?pcT(D.run_at):0,lastAt=Math.max(sAt,uAt,dAt);
+  if(!hb&&!lastAt)return out;
+  const kd=new Date(now+PC_KST),td=Date.UTC(kd.getUTCFullYear(),kd.getUTCMonth(),kd.getUTCDate()),day0=td-PC_KST;   /* day0 = 오늘 0시(한국 시간) */
+  const gap=d=>Math.round((td-Date.UTC(+String(d).slice(0,4),+String(d).slice(5,7)-1,+String(d).slice(8,10)))/PC_DAY);
+  const why=[];
+  if(U&&U.d&&gap(U.d)>3)why.push('매출정리 자료가 '+pcDay(U.d)+'까지만 있음');
+  if(D&&D.d&&gap(D.d)>2)why.push('가격비교 자료가 '+pcDay(D.d)+'까지만 있음');
+  let off,miss=false;
+  if(hb)off=!hb.alive;
+  else{
+    if(PC_SLOTS.length){let due=0;for(let k=-1;k<=0;k++)PC_SLOTS.forEach(a=>{const t=day0+k*PC_DAY+(a[0]*60+a[1])*60000;if(t<=now-20*60000&&t>due)due=t});miss=lastAt<due-10*60000}   /* 예정 시각에서 20분이 지나면 들어와 있어야 함 */
+    else miss=lastAt<(now>=day0+12*3600e3?day0:day0-PC_DAY);                                                                                                                      /* 아침 작업만 있는 곳: 낮 12시가 지나면 그날 것이 있어야 함 */
+    off=miss||(out.length>0&&!out.some(x=>x.st!=='off'));                                                                                                                         /* 결제 PC 가 하나도 안 켜져 있으면(문 닫은 시간) 재고 PC 도 꺼진 것으로 봄 */
+  }
+  const r={name:'재고 PC',st:off?'off':((hb&&hb.bad)||why.length)?'err':'on',notes:[]};
+  if(off){if(hb)r.notes.push(hb.r.notes[hb.r.notes.length-1]);else if(miss)r.notes.push('예정된 올리기가 들어오지 않음')}
+  else{if(hb&&hb.bad)r.notes.push(hb.r.notes[0]);why.forEach(w=>r.notes.push(w))}
+  const det=[];if(sAt)det.push('재고 '+pcWhen(sAt));if(U&&U.d)det.push('매출정리 '+pcDay(U.d)+'까지');if(D&&D.d)det.push('가격비교 '+pcDay(D.d)+'까지');
+  if(det.length)r.notes.push(det);   /* 묶음(배열)은 한 줄에 ' · ' 로 이어 쓰되 항목 안에서는 줄이 안 갈리게 그림 */
+  out.push(r);return out}
+async function pcLoad(){
+  const q=[sb.from('van_pc_status').select('pc,last_ping,info').order('pc'),sb.from('up_day').select('d,updated_at').order('d',{ascending:false}).limit(1),sb.from('dn_runs').select('d,run_at').order('d',{ascending:false}).limit(1)];
+  if(PC_HAS_SNAP)q.push(sb.from('van_stock_snaps').select('snap_at').order('snap_at',{ascending:false}).limit(1));
+  const r=await Promise.all(q);const bad=r.find(x=>x&&x.error);if(bad)throw new Error(bad.error.message||'조회 오류');
+  const one=x=>(x&&x.data&&x.data[0])||null;
+  return pcJudge(Date.now(),r[0].data||[],PC_HAS_SNAP&&one(r[3])?one(r[3]).snap_at:null,one(r[1]),one(r[2]))}
+function pcCard(m){const c=el('div',{className:'card pccard'});
+  c.innerHTML='<h2>연결된 PC<button type="button" class="pcre" id="pcre">다시 확인</button></h2><div id="pcbox"><p class="mini">확인하는 중...</p></div>';m.appendChild(c);
+  const box=$('#pcbox',c);let busy=false;
+  const draw=async()=>{if(busy||!document.body.contains(box))return;busy=true;
+    try{const rows=await pcLoad();if(document.body.contains(box))box.innerHTML=rows.length?rows.map(r=>`<div class="pcrow"><div class="pcmain"><div class="pcnm">${esc(r.name)}</div>${r.notes.map(n=>`<div class="pcnote">${Array.isArray(n)?n.map(x=>'<span>'+esc(x)+'</span>').join(' · '):esc(n)}</div>`).join('')}</div><div class="pcst ${r.st}"><i></i>${PC_LAB[r.st]}</div></div>`).join(''):'<p class="mini">연결된 PC가 아직 없습니다.</p>'}
+    catch(e){if(document.body.contains(box))box.innerHTML='<p class="mini">상태를 불러오지 못했습니다. ('+esc(String((e&&e.message)||e))+')</p>'}
+    busy=false};
+  $('#pcre',c).onclick=draw;draw();clearInterval(pcTimer);pcTimer=setInterval(draw,30000)}
+/* 설정 화면은 버튼이 없음. 위쪽 날짜 글자를 빠르게 5번 누르면 열림(한 번 더 하면 닫힘). 누름 사이가 0.7초를 넘으면 처음부터 다시 셈 */
+function tap5(node,fn){let n=0,last=0;node.addEventListener(window.PointerEvent?'pointerdown':'click',()=>{const t=performance.now();n=(last&&t-last<=700)?n+1:1;last=t;if(n>=5){n=0;last=0;fn()}})}
 function viewSettings(m){
+  if(session)pcCard(m);
   const c=el('div',{className:'card'});
   c.innerHTML=`<h2>로그인</h2><p class="mini" id="st">${session?('✅ '+session.user.email):'미로그인'}</p>
     ${session?'<button class="btn" id="out" style="background:var(--card2);border:1px solid var(--line)">로그아웃</button>':`<label>이메일</label><input id="ae"><label>비밀번호</label><input id="ap" type="password"><button class="btn" id="in" style="margin-top:10px">로그인</button>`}
     <p class="mini" style="margin-top:12px">서버: ${esc((LS.get('sb_url','')||DEF_URL).replace('https://',''))} · ${APP_VER}</p><p class="mini">새 버전이 올라오면 자동으로 바뀝니다.</p>`;m.appendChild(c);
   if($('#in'))$('#in').onclick=async()=>{const {error}=await sb.auth.signInWithPassword({email:$('#ae').value.trim(),password:$('#ap').value});
-    if(error){$('#st').textContent='로그인 실패: '+error.message;return}await refreshSession();render();toast('로그인됨')};
+    if(error){$('#st').textContent='로그인 실패: '+error.message;return}await refreshSession();if(session&&tab==='설정')tab=LS.get('tab','판매/매출');render();toast('로그인됨')};
   if($('#out'))$('#out').onclick=async()=>{await sb.auth.signOut();session=null;render();toast('로그아웃')}}
 
 $('#refresh').onclick=()=>{location.href=location.pathname+'?t='+Date.now()};
@@ -651,6 +723,7 @@ async function checkUpdate(){if(Date.now()-updLast<60000)return;updLast=Date.now
     if(tried===m[1])return;try{sessionStorage.setItem('upd_try',m[1])}catch(e){}
     location.replace(location.pathname+'?t='+Date.now())}catch(e){}}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkUpdate()});setInterval(()=>{if(!document.hidden)checkUpdate()},300000);setTimeout(checkUpdate,3000);
-$('#gear').onclick=()=>{tab='설정';curBc=null;curGrp=null;render()};
+function openSettings(){tab=(tab==='설정')?LS.get('tab','판매/매출'):'설정';curBc=null;curGrp=null;render()}
+tap5($('#stime'),openSettings);
 (async function(){connectSB();await refreshSession();if(tab==='설정'&&session)tab='판매/매출';render()})();
 </script></body></html>
