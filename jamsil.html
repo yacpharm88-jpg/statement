@@ -1,5 +1,5 @@
 <!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#101114"><title>재고관리</title><style>
+<meta name="theme-color" content="#101114"><title>잠실</title><style>
 :root{--bg:#0f1115;--card:#191c23;--card2:#20242d;--line:#2b2f39;--tx:#e8eaed;--mut:#9aa0ab;--accent:#3b82f6;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font-family:-apple-system,"Malgun Gothic",sans-serif;font-size:15px;line-height:1.45}
 header{position:sticky;top:0;z-index:20;background:#12151b;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;padding:10px 12px}
@@ -188,17 +188,16 @@ body.fit main{flex:1 1 auto;min-height:0;width:100%;max-width:none;margin:0;padd
 .pcst.on{color:#60a5fa}.pcst.on i{background:#3b82f6}
 .pcst.err{color:#f87171}.pcst.err i{background:#ef4444}
 .pcst.off{color:#9ca3af}.pcst.off i{background:#6b7280}
-/* v40: 위쪽 날짜 글자 = 설정 여는 자리 (빠르게 5번) */
-#hdate{position:relative;align-self:center;font-size:12px;color:var(--mut);white-space:nowrap;margin-right:2px;touch-action:manipulation;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
-#hdate::after{content:'';position:absolute;top:-17px;bottom:-17px;left:-8px;right:-3px}
-@media(max-width:349px){#hdate .wd{display:none}}
+/* v41: 위쪽 이름(잠실) = 설정 여는 자리 (빠르게 5번) */
+#htitle{position:relative;touch-action:manipulation;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#htitle::after{content:'';position:absolute;top:-14px;bottom:-14px;left:-12px;right:-4px}
 </style></head><body>
-<header><b>재고관리</b><span class="role" id="roleTag"></span><span style="margin-left:auto;display:flex;gap:6px"><span id="hdate"></span><button class="hbtn" id="swap" style="font-size:12px" hidden></button><button class="hbtn" id="bell" aria-label="알림">🔔<span class="badge" id="bellN" hidden></span></button></span></header>
+<header><b id="htitle">잠실</b><span class="role" id="roleTag"></span><span style="margin-left:auto;display:flex;gap:6px"><button class="hbtn" id="swap" style="font-size:12px" hidden></button><button class="hbtn" id="bell" aria-label="알림">🔔<span class="badge" id="bellN" hidden></span></button></span></header>
 <input type="file" accept="image/*" capture="environment" id="recap" style="display:none"><nav id="nav"></nav><main id="main"></main><div class="toast" id="toast"></div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script>
 /* ===== 잠실 재고관리 앱 v20 (역할: 관리자 / 매니저) ===== */
-const APP_VER='v40 (설정 화면에 PC 상태)';
+const APP_VER='v41 (위쪽 이름 잠실)';
 const isTouch=('ontouchstart' in window)||navigator.maxTouchPoints>0;
 const LS={get:(k,d)=>{try{return JSON.parse(localStorage.getItem('inv_'+k))??d}catch(e){return d}},set:(k,v)=>{try{localStorage.setItem('inv_'+k,JSON.stringify(v))}catch(e){}}};
 const DEF_URL='https://pmomcwgtvcwqgdcgtvsh.supabase.co';
@@ -239,8 +238,7 @@ function buildNav(){const n=$('#nav');n.innerHTML='';TABS().forEach(t=>{const b=
   try{document.documentElement.style.setProperty('--stick',Math.round(n.getBoundingClientRect().height+$('header').getBoundingClientRect().height+12)+'px')}catch(e){}}
 function leaveOk(){if(formDirty&&!confirm('저장하지 않은 내용이 있습니다. 나갈까요?'))return false;formDirty=false;return true}
 function infoCard(h){const c=el('div',{className:'card'});c.innerHTML=h;return c}
-function hdSet(){const d=new Date(),e=$('#hdate');if(e)e.innerHTML=(d.getMonth()+1)+'/'+d.getDate()+'<span class=wd> ('+'일월화수목금토'[d.getDay()]+')</span>'}
-function render(){const m=$('#main');m.innerHTML='';m.className='';document.body.classList.remove('fit');refit=null;clearInterval(pcTimer);pcTimer=null;hdSet();
+function render(){const m=$('#main');m.innerHTML='';m.className='';document.body.classList.remove('fit');refit=null;clearInterval(pcTimer);pcTimer=null;
   if(!session){$('#nav').innerHTML='';viewSettings(m);return}
   if(!role){$('#nav').innerHTML='';m.appendChild(infoCard('<p class="warnbox">이 계정('+esc(session.user.email)+')은 이 앱에 등록되지 않았습니다.</p>'));viewSettings(m);return}
   if(tab!=='설정'&&!TABS().includes(tab))tab=role==='admin'?'사입':TABS()[0];
@@ -1549,7 +1547,7 @@ function pcCard(m){const c=el('div',{className:'card pccard'});
     catch(e){if(document.body.contains(box))box.innerHTML='<p class="mini">상태를 불러오지 못했습니다. ('+esc(String((e&&e.message)||e))+')</p>'}
     busy=false};
   $('#pcre',c).onclick=draw;draw();clearInterval(pcTimer);pcTimer=setInterval(draw,30000)}
-/* 설정 화면은 버튼이 없음. 위쪽 날짜 글자를 빠르게 5번 누르면 열림(한 번 더 하면 닫힘). 누름 사이가 0.7초를 넘으면 처음부터 다시 셈 */
+/* 설정 화면은 버튼이 없음. 위쪽 이름(잠실)을 빠르게 5번 누르면 열림(한 번 더 하면 닫힘). 누름 사이가 0.7초를 넘으면 처음부터 다시 셈 */
 function tap5(node,fn){let n=0,last=0;node.addEventListener(window.PointerEvent?'pointerdown':'click',()=>{const t=performance.now();n=(last&&t-last<=700)?n+1:1;last=t;if(n>=5){n=0;last=0;fn()}})}
 function viewSettings(m){
   if(session&&role==='admin')pcCard(m);
@@ -1568,7 +1566,7 @@ $('#swap').onclick=async()=>{if(!leaveOk())return;slot=slot===2?1:2;LS.set('slot
   curPid=null;curDraft=null;curDone=null;curRet=null;curLv=null;cntPid=null;retReset();retMode='';tab='';await refreshSession();await loadVendors();render();
   toast(session?((role==='admin'?'관리자':role==='manager'?'매니저':'권한 없음')+' 화면으로 바꿨습니다.'):'이 자리에 쓸 계정으로 한 번만 로그인해 주세요.')};
 function openSettings(){if(!leaveOk())return;tab=(tab==='설정')?'':'설정';curPid=null;curDraft=null;render()}
-hdSet();tap5($('#hdate'),openSettings);
+tap5($('#htitle'),openSettings);
 /* ---- 새 버전 자동 확인: 열 때 / 화면으로 돌아올 때 / 5분마다 ---- */
 let updLast=0;
 function updBar(ver){if($('#updbar'))return;const b=el('div',{id:'updbar',style:'position:fixed;left:0;right:0;top:0;z-index:95;background:#1d2b4a;border-bottom:1px solid var(--accent);color:#cfe0ff;padding:8px 12px;font-size:13px;display:flex;align-items:center;gap:8px'});
